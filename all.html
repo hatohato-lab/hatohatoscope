@@ -220,6 +220,12 @@
   .tree-folder-name.has-count { isolation: isolate; position: relative; }
   .tree-count-bar { position: absolute; left: 0; top: 0; bottom: 0; z-index: -1; background: rgba(31, 111, 178, 0.18); border-radius: 3px; pointer-events: none; }
   .tree-count { flex: 0 0 auto; margin-left: 8px; font-weight: normal; color: #333; font-variant-numeric: tabular-nums; }
+  /* フォルダの行の右端に、直下のフォルダの数とファイルの数を出す（2026-11-28 本人指示「フォルダーが見えてても、中に何があるかわからない」）。
+     数は右にそろえ、桁が違っても縦に並ぶようにする */
+  .tree-kids { flex: 0 0 auto; margin-left: 8px; font-weight: normal; font-size: 13px; color: #000; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .tree-kids > span { display: inline-block; min-width: 2.9em; text-align: right; }
+  /* 📄 の絵は白地に薄い灰色で、行の地の色に溶けて読めなかったので、絵だけを濃くする */
+  .tree-kids .k-icon { filter: brightness(0.45) contrast(1.6); }
   .tree-folder-content {
     margin-left: 8px; padding-left: 12px;
     border-left: 1px solid #c4c4c4;   /* 階層の縦ガイド線 */
@@ -615,6 +621,15 @@
   }
 
   // ツリーの1行の形。下のツリーと上のツリー（2026-10-31 追加）で同じものを使い、見た目をそろえる
+  // 直下のフォルダの数とファイルの数（2026-11-28 本人指示）。作業フォルダ直下の行で出していた、中の全ファイルの数は、これに置き換えた（背景の棒は残す）。
+  // 数えるのはツリーに出ているものだけ。ツリーに無いフォルダ（noCount）は出さない
+  function kidsCountHtml(it) {
+    if (!it.children || it.noCount) return '';
+    var d = 0, f = 0;
+    it.children.forEach(function (c) { if (c.children) d++; else f++; });
+    return '<span class="tree-kids" title="直下のフォルダ ' + d + ' 個、ファイル ' + f + ' 個">'
+      + '<span>📁 ' + d.toLocaleString('ja-JP') + '</span><span><i class="k-icon" style="font-style:normal;">📄</i> ' + f.toLocaleString('ja-JP') + '</span></span>';
+  }
   function folderRowHtml(it, isOpen) {
     var n = topCounts[it.path.toLowerCase()];
     var has = n !== undefined;
@@ -622,7 +637,7 @@
       + (has ? '<span class="tree-count-bar" style="width:' + countBarWidth(n) + '%;"></span>' : '')
       + '<span class="tree-c-copy" data-path="' + esc(it.path) + '" title="パスをコピー">c</span>'
       + '<span class="tree-folder-label">' + esc(it.name) + '</span>'
-      + (has ? '<span class="tree-count">' + n.toLocaleString('ja-JP') + '</span>' : '')
+      + kidsCountHtml(it)
       + '</span>';
   }
   function fileRowHtml(it) {
@@ -3337,7 +3352,7 @@
       var hit = parent && (parent.children || []).filter(function (it) { return !it.children && samePath(it.path, p); })[0];
       return hit || { name: baseName(p), path: p };
     }
-    return { name: baseName(p), path: p, children: [] };
+    return { name: baseName(p), path: p, children: [], noCount: true };   // ツリーに無いフォルダは、中身の数が分からない
   }
   // 道筋を描く。上のフォルダから順に入れ子で並べ、一番下に本文で開いているファイルを置く
   function drawTopTree() {
