@@ -283,12 +283,15 @@
      押すと一覧が開き、その中のブックマークを、ファイル名の帯の場所の階段と同じ形で、名前を切らずに全部出す。
      前は左のメニューの上に欄があり、ツリーの場所を狭めていた */
   .bm-bar { position: relative; display: flex; padding: 2px 6px; background: #fafafa; border-bottom: 1px solid #ccc; }
-  .bm-bar-items { flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
+  /* 帯のボタンは、同じ幅のマス目に並べ、縦と横の列をそろえる（2026-11-29 本人指示「一行に並んで折り返しになっているだけなので見づらい。縦横そろえて」）。
+     幅 240px は「00_Playwright使用状況」が太字でも切れずに入る幅（17px の字で、名前に 172px 要る）。これより長い名前は末尾を … にする */
+  .bm-bar-items { flex: 1 1 auto; min-width: 0; display: grid; grid-template-columns: repeat(auto-fill, 240px); align-items: center; gap: 2px 4px; }
   .bm-chip { flex: 0 0 auto; display: flex; align-items: center; gap: 4px; max-width: 100%; box-sizing: border-box;
-    padding: 2px 8px; border-radius: 12px; font-size: 14px; color: #1a1a1a; cursor: pointer;
+    padding: 2px 8px; border-radius: 12px; font-size: 17px; color: #1a1a1a; min-width: 0;   /* 字は本文と同じ 17px（2026-11-29 本人指示「フォントが小さすぎる」） */
+    cursor: pointer;
     white-space: nowrap; user-select: none; }
   .bm-chip-name { overflow: hidden; text-overflow: ellipsis; }
-  .bm-chip-count { flex: 0 0 auto; font-size: 12px; color: #555; font-variant-numeric: tabular-nums; }
+  .bm-chip-count { flex: 0 0 auto; font-size: 15px; color: #555; font-variant-numeric: tabular-nums; }
   .bm-chip:hover, .bm-chip.open { background: #dbe6f3; }
   /* 本文で開いているファイルのある所（2026-11-28 本人指示）。ツリーの選んでいる行と同じ明るい黄色にする。
      次のファイルを開くまで消さない。マウスを乗せたとき、一覧を開いているときも、この色を保つ */
@@ -296,7 +299,7 @@
   /* ボタンを押すと開く一覧。名前を切らないよう、幅は中身に合わせ、帯の幅を超える名前だけ折り返す */
   #bmList { position: absolute; z-index: 60; width: max-content; max-width: calc(100% - 8px); overflow: auto;
     padding: 4px; background: #fff; border: 1px solid #999; border-radius: 4px; box-shadow: 0 4px 10px rgba(0,0,0,.25); }
-  .bm-row { display: flex; padding: 2px 10px 2px 8px; border-radius: 3px; font-size: 15px; line-height: 1.5; color: #1a1a1a; cursor: pointer; user-select: none; }
+  .bm-row { display: flex; padding: 2px 10px 2px 8px; border-radius: 3px; font-size: 17px; line-height: 1.5; color: #1a1a1a; cursor: pointer; user-select: none; }
   .bm-row:hover { background: #dbe6f3; }
   .bm-row-mark { flex: 0 0 auto; white-space: pre; color: #555; }
   .bm-row-name { overflow-wrap: anywhere; }
