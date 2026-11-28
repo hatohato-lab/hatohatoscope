@@ -19,6 +19,21 @@
   }
   .menu > .menu-header { flex: 0 0 auto; }
   #tree { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; }
+  /* ===== 左のツリーはフォルダだけにし、ファイルは下半分の欄に出す（2026-11-28 本人指示。Windows のエクスプローラーの形） =====
+     ツリーのファイルの行は消さずに隠すだけにする（右クリック、ブックマーク、git の色、絞り込みの仕組みをそのまま使うため）。
+     「ファイル名で絞り込み」を使っている間（.filtering）は、今までどおりツリーにファイルを混ぜて出し、下の欄は隠す */
+  .menu.files-split #tree { flex: 1 1 0; }
+  .menu.files-split:not(.filtering) #tree .tree-file { display: none !important; }
+  .file-pane { display: none; }
+  .menu.files-split:not(.filtering) .file-pane {
+    display: flex; flex-direction: column; flex: 1 1 0; min-height: 0;
+    margin-top: 6px; border-top: 3px solid #1a4f8a; }
+  .file-pane-head { flex: 0 0 auto; padding: 4px 4px; font-size: 14px; font-weight: bold; color: #000;
+    background: #eaf6fc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #fileList { flex: 1 1 0; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 2px 0 2px 4px; }
+  .file-empty { padding: 8px 4px; font-size: 13px; color: #333; }
+  /* 下の欄にファイルを出しているフォルダの行 */
+  .tree-folder-name.dir-selected { background: #fff59d; border-color: #e0c341; }
   /* ドラッグで左メニュー幅を変える境界バー */
   .dragbar {
     flex: 0 0 6px; cursor: col-resize; background: #ccc;
@@ -384,6 +399,11 @@
       </div>
     </div>
     <div id="tree"><div class="loading">読込中...</div></div>
+    <!-- 上のツリーで押したフォルダの中のファイル（2026-11-28 本人指示） -->
+    <div class="file-pane" id="filePane">
+      <div class="file-pane-head" id="filePaneHead">ファイル</div>
+      <div id="fileList"><div class="file-empty">上のツリーでフォルダを押すと、中のファイルをここに出します</div></div>
+    </div>
   </nav>
   <div class="dragbar" id="dragbar" title="ドラッグで幅を変更"></div>
   <main class="content">
@@ -694,10 +714,90 @@
       if (c) c.style.display = isOpen ? 'none' : 'block';
       if (isOpen) rmOpen(f.dataset.path); else addOpen(f.dataset.path);
       // 選んだ場所の階層は動かさない（2026-11-03 本人指示。階層はいつも本文で開いているファイルの道筋にする）
+      showFiles(f.dataset.path);   // 押したフォルダの中のファイルを、下の欄に出す（2026-11-28）
       return;
     }
   }
   treeEl.addEventListener('click', onTreeClick);  // 1回だけ登録（reloadでも重複しない）
+
+  // ===== 下半分のファイルの欄（2026-11-28 本人指示「Windows のエクスプローラーのように、左はフォルダだけ、ファイルは下半分に」） =====
+  // 上のツリーで押したフォルダの直下のファイルを並べる。本文でファイルを開くと、そのファイルのフォルダに切り替わり、そのファイルの行が黄色になる。
+  // 行の形はツリーと同じ（fileRowHtml）なので、c（パスのコピー）、右クリック、吹き出し、ブックマークの印、git の色がそのまま効く。
+  // 止めるときは FILE_SPLIT を false にする（ツリーにファイルを混ぜる、前の形に戻る）
+  var FILE_SPLIT = true;
+  var fileListEl = document.getElementById('fileList');
+  var filePaneHeadEl = document.getElementById('filePaneHead');
+  var filesDir = '';
+  if (FILE_SPLIT) menuEl.classList.add('files-split');
+  function normDir(p) { return String(p || '').replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase(); }
+  // フォルダのパスから、ツリーのデータの節を返す。作業フォルダ自身は treeData
+  function dirNodeOf(p) {
+    if (!p) return null;
+    var k = normDir(p);
+    if (treeData && treeData.path && k === normDir(treeData.path)) return treeData;
+    return nodeMap[k] || null;
+  }
+  function filesSplitOn() { return FILE_SPLIT && !menuEl.classList.contains('filtering'); }
+  // dir の直下のファイルを下の欄に出す。同じフォルダの描き直しでは、見ていた位置を保つ
+  function showFiles(dir) {
+    if (!FILE_SPLIT || !fileListEl) return;
+    var node = dirNodeOf(dir);
+    var path = node ? String(node.path || dir) : '';
+    var same = !!path && samePath(path, filesDir);
+    var st = fileListEl.scrollTop;
+    filesDir = path;
+    treeEl.querySelectorAll('.tree-folder-name.dir-selected').forEach(function (x) { x.classList.remove('dir-selected'); });
+    if (!node) {
+      filePaneHeadEl.textContent = 'ファイル';
+      filePaneHeadEl.title = '';
+      fileListEl.innerHTML = '<div class="file-empty">上のツリーでフォルダを押すと、中のファイルをここに出します</div>';
+      return;
+    }
+    var q = path.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+    var row = treeEl.querySelector('.tree-folder-name[data-path="' + q + '"]');
+    if (row) row.classList.add('dir-selected');
+    var files = (node.children || []).filter(function (c) { return !c.children; });
+    filePaneHeadEl.textContent = '📁 ' + (node.name || baseName(path)) + ' のファイル（' + files.length.toLocaleString('ja-JP') + ' 件）';
+    filePaneHeadEl.title = path;
+    fileListEl.innerHTML = files.length ? files.map(fileRowHtml).join('')
+      : '<div class="file-empty">このフォルダの直下に、ファイルはありません</div>';
+    paintGit(fileListEl);
+    markTreeBookmarks();
+    markFileActive(same ? st : 0);
+  }
+  // 本文で開いているファイルの行を黄色にし、見えるところまで送る。top は送る前の位置
+  function markFileActive(top) {
+    if (!fileListEl) return;
+    fileListEl.querySelectorAll('a.viewlink.active').forEach(function (x) { x.classList.remove('active'); });
+    if (typeof top === 'number') fileListEl.scrollTop = top;
+    if (!currentWin) return;
+    var hit = Array.prototype.filter.call(fileListEl.querySelectorAll('a.viewlink'), function (a) { return samePath(a.dataset.win, currentWin); })[0];
+    if (!hit) return;
+    hit.classList.add('active');
+    var lr = hit.getBoundingClientRect(), br = fileListEl.getBoundingClientRect();
+    if (lr.top < br.top || lr.bottom > br.bottom) fileListEl.scrollTop += lr.top - br.top - fileListEl.clientHeight / 3;
+  }
+  // 本文で開いたファイルに、下の欄を合わせる。ツリーに無いファイルは、いちばん近いフォルダを出す
+  function syncFilePane(winPath) {
+    if (!FILE_SPLIT || !winPath || !treeData) return;
+    var d = dirName(String(winPath).replace(/\//g, '\\'));
+    while (d && !dirNodeOf(d)) d = dirName(d);
+    if (d) showFiles(d);
+  }
+  if (fileListEl) {
+    fileListEl.addEventListener('click', function (e) {
+      var copy = e.target.closest('.tree-c-copy');
+      if (copy) { e.stopPropagation(); runCopyBtn(copy); return; }
+      var link = e.target.closest('a.viewlink');
+      if (!link) return;
+      fileListEl.querySelectorAll('a.viewlink.active').forEach(function (x) { x.classList.remove('active'); });
+      link.classList.add('active');
+      openFile(link.dataset.win);
+      revealInTree(link.dataset.win, true);   // ツリーの隠れた行にも、選んだ印を付ける
+      syncTopTree(link.dataset.win, { force: true });
+    });
+    fileListEl.addEventListener('contextmenu', function (e) { onTreeContextMenu(e); });
+  }
 
   // ===== ツリーの右クリックメニュー（2026-09-20。以前は右クリック即ブックマーク切替だった） =====
   // メニューを1枚挟むことで「間違えて右クリックした」だけでは何も起きない（外側クリック・Escで消える）。
@@ -1072,6 +1172,7 @@
     // 選んだ場所の階層は、いつも本文で開いているファイルの道筋にする（2026-11-03 本人指示）。ツリーに出ないファイルも、パスから道筋を作る
     syncTopTree(winPath);
     markOpenBm();   // ブックマークの帯で、開いたファイルのある所を黄色にする（2026-11-28 本人指示）
+    syncFilePane(winPath);   // 下のファイルの欄も、開いたファイルのフォルダにする（2026-11-28 本人指示）
     watchGone = '';   // 開き直したので、閲覧範囲から外していたファイルでも、自動の読み直しの確かめを再開する
     var url = toUrl(winPath);
     var ext = extOf(winPath);
@@ -1467,6 +1568,7 @@
     currentWin = shown.p;
     syncTopTree(shown.p);
     markOpenBm();
+    syncFilePane(shown.p);
     updateBmBtn();
     document.getElementById('editBtn').style.display = (EDIT_EXT.indexOf(extOf(shown.p)) >= 0) ? '' : 'none';
     revealInTree(shown.p);
@@ -1609,6 +1711,8 @@
       if (revealedNow || renderScanSeq >= pendingSeq) pendingRevealPath = '';
     }
     if (!revealedNow && currentWin) revealInTree(currentWin, true);   // 選んだ印を付け直すだけなので、上のツリーは動かさない
+    if (filesDir) showFiles(filesDir);   // 下のファイルの欄も、新しい中身で描き直す（見ていた位置は保つ）
+    else if (currentWin) syncFilePane(currentWin);
     // 裏の自動更新では、見ていた位置が飛ばないようスクロールを元に戻す
     if (keepScroll && treeEl && !revealedNow) treeEl.scrollTop = st;
     // ?open= でフォルダを渡されていたら、ツリーが出来たここで、パス欄の Enter と同じ動きで開いて見せる（1回だけ）
@@ -1644,6 +1748,7 @@
       gitFiles = files; gitDirs = dirs;
       paintGit(treeEl);
       paintGit(topTreeEl);
+      paintGit(fileListEl);
     }).catch(function () {});
   }
   function paintGit(box) {
@@ -1919,7 +2024,15 @@
         }
         p = p.parentElement;
       }
-      scrollTreeItemToTop(link);
+      if (filesSplitOn()) {
+        // ファイルの行は隠れているので、そのファイルが入っているフォルダの行を見せる（2026-11-28）
+        var box = link.closest('.tree-folder-content'), frow = box && box.previousElementSibling;
+        // 裏の描き直し（quiet）では、押して選んでいたフォルダを替えない
+        if (!quiet && frow && frow.classList.contains('tree-folder-name')) scrollTreeItemToTop(frow);
+        if (!quiet) syncFilePane(link.dataset.win);
+      } else {
+        scrollTreeItemToTop(link);
+      }
       updateTreeGuide();
       if (!quiet) syncTopTree(link.dataset.win);
       return true;
@@ -1959,6 +2072,7 @@
         pnode = pnode.parentElement;
       }
       scrollTreeItemToTop(f);
+      showFiles(f.dataset.path);   // そのフォルダの中のファイルを、下の欄に出す（2026-11-28）
       // どこに飛んだか分かるよう一瞬ハイライトする
       f.style.background = '#d6e4f5';
       (function (el) { setTimeout(function () { el.style.background = ''; }, 1500); })(f);
@@ -2308,7 +2422,8 @@
   searchInputEl.addEventListener('input', function () {
     var q = this.value.trim().toLowerCase();
     var grepBar = document.getElementById('treeGrep');
-    if (!q) { restoreTreeDisplay(); grepBar.style.display = 'none'; return; }
+    menuEl.classList.toggle('filtering', !!q);   // 絞り込みの間は、ツリーにファイルを混ぜて出す（2026-11-28）
+    if (!q) { restoreTreeDisplay(); grepBar.style.display = 'none'; if (currentWin) revealInTree(currentWin, true); return; }
     var any = filterTree(treeEl, q);
     // 名前で見つからなくても中身から探せるよう、絞り込み中は常に本文検索ボタンを出す
     var raw = this.value.trim();
@@ -2643,11 +2758,13 @@
     // ★印のような要素を行に足すと段付き＝階層がずれるため（2026-09-12 に廃止）、既にある c の色だけ変える。
     treeEl.querySelectorAll('.tree-bm-star').forEach(function (s) { s.remove(); });   // 旧★印の残りを剥がす
     treeEl.querySelectorAll('.tree-c-copy.bm-on').forEach(function (c) { c.classList.remove('bm-on'); });
+    if (fileListEl) fileListEl.querySelectorAll('.tree-c-copy.bm-on').forEach(function (c) { c.classList.remove('bm-on'); });
     if (!BM_ENABLED) return;
     getBm().forEach(function (b) {
-      var c = null;
-      try { c = treeEl.querySelector(bmSelector(b.path)); } catch (e) { return; }
+      var c = null, c2 = null;
+      try { c = treeEl.querySelector(bmSelector(b.path)); c2 = fileListEl && fileListEl.querySelector(bmSelector(b.path)); } catch (e) { return; }
       if (c) c.classList.add('bm-on');
+      if (c2) c2.classList.add('bm-on');
     });
   }
   // 登録時に保存した dir 印も見る（ツリー読込前に押されると isDirPath が false になり、ファイル扱いで失敗するため）
@@ -3098,6 +3215,9 @@
     var q = String(p).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
     var f = treeEl.querySelector('.tree-folder-name[data-path="' + q + '"]');
     if (f) return [f];
+    // ファイルは、下のファイルの欄に出ていればその行を光らせる（ツリーのファイルの行は隠れている。2026-11-28）
+    var c2 = fileListEl && fileListEl.querySelector(bmSelector(p));
+    if (c2) return [c2.closest('.tree-file')];
     var c = treeEl.querySelector(bmSelector(p));
     var row = c && c.closest('.tree-file');
     return row ? [row] : [];
@@ -3149,6 +3269,10 @@
   }
   treeEl.addEventListener('mouseover',function (e) { setXlink(treeHoverPath(e.target), 'tree'); });
   treeEl.addEventListener('mouseleave', clearXlink);
+  if (fileListEl) {   // 下のファイルの欄でも、乗せたファイルのブックマークを光らせる（2026-11-28）
+    fileListEl.addEventListener('mouseover', function (e) { setXlink(treeHoverPath(e.target), 'tree'); });
+    fileListEl.addEventListener('mouseleave', clearXlink);
+  }
   bmBarEl.addEventListener('mouseover', function (e) { setXlink(bmHoverPath(e.target), 'bm'); });
   bmBarEl.addEventListener('mouseleave', clearXlink);
 
