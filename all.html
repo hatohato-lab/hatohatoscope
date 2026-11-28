@@ -1063,7 +1063,7 @@
       label: (isBm(p) ? '★ ブックマークから外す' : '★ ブックマークに登録') + '：' + baseName(p),
       run: function () {
         var wasOn = isBm(p);
-        toggleBm(p);
+        if (!toggleBm(p)) return;
         flashMsg((wasOn ? '★ ブックマークから外しました: ' : '★ ブックマークに登録しました: ') + baseName(p));
       }
     });
@@ -2548,17 +2548,31 @@
     return false;
   }
   // 登録してあれば外し、無ければ足す。どちらにするかは押した時点の手元の写しで決め、ファイルの最新の中身に当てる
-  function toggleBm(p) {
-    if (!p) return;
+  // p そのものと、p の中にあるブックマーク（2026-11-29）
+  function bmUnder(p) {
     var k = bmKey(p);
-    if (isBm(p)) {
-      changeBm(function (a) { return a.filter(function (b) { return bmKey(b.path) !== k; }); });
-      return;
-    }
+    if (!k) return [];
+    return getBm().filter(function (b) { var bk = bmKey(b.path); return bk === k || bk.indexOf(k + '\\') === 0; });
+  }
+  // 親を外したら、中のブックマークもまとめて外す（2026-11-29 本人指示「親を解除したら消えるように」）。
+  // 2件以上になるときは、件数を見せて確かめる。外したら true
+  function removeBmTree(p) {
+    var hits = bmUnder(p);
+    if (!hits.length) return false;
+    if (hits.length > 1 && !window.confirm('「' + baseName(p) + '」と、その中のブックマークを、あわせて ' + hits.length + ' 件外します。よろしいですか')) return false;
+    removeBms(hits.map(function (b) { return b.path; }));
+    return true;
+  }
+  // 登録してあれば外し（中のブックマークも一緒に）、無ければ足す。外したか足したら true
+  function toggleBm(p) {
+    if (!p) return false;
+    var k = bmKey(p);
+    if (isBm(p)) return removeBmTree(p);
     var item = { path: p, name: baseName(p), dir: isDirPath(p) };
     changeBm(function (a) {
       return a.some(function (b) { return bmKey(b.path) === k; }) ? a : a.concat([item]);
     });
+    return true;
   }
   // まとめて外す（場所が見つからないものの片づけ）
   function removeBms(paths) {
@@ -2916,11 +2930,13 @@
     var el = e.target.closest ? e.target.closest('.bm-row, .bm-chip') : null;
     if (!el || !el.dataset.path) return;
     e.preventDefault();
-    var p = el.dataset.path, on = isBm(p);
+    var p = el.dataset.path, isChip = el.classList.contains('bm-chip');
+    var on = isBm(p) || (isChip && bmUnder(p).length > 0);
+    var n = bmUnder(p).length;
     var items = [
-      { label: (on ? '★ ブックマークから外す：' : '★ ブックマークに登録：') + baseName(p), run: function () {
-        toggleBm(p);
-        flashMsg((on ? '★ ブックマークから外しました: ' : '★ ブックマークに登録しました: ') + baseName(p));
+      { label: (on ? '★ ブックマークから外す：' + baseName(p) + (n > 1 ? '（中もあわせて ' + n + ' 件）' : '') : '★ ブックマークに登録：' + baseName(p)), run: function () {
+        var done = on ? removeBmTree(p) : toggleBm(p);
+        if (done) flashMsg((on ? '★ ブックマークから外しました: ' : '★ ブックマークに登録しました: ') + baseName(p));
       } },
       { label: '📋 パスをコピー', run: function () {
         copyText(p).then(function () { flashMsg('パスをコピーしました: ' + baseName(p)); }, function () {});
