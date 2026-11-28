@@ -257,6 +257,9 @@
   .bm-chip-name { overflow: hidden; text-overflow: ellipsis; }
   .bm-chip-count { flex: 0 0 auto; font-size: 12px; color: #555; font-variant-numeric: tabular-nums; }
   .bm-chip:hover, .bm-chip.open { background: #dbe6f3; }
+  /* 本文で開いているファイルのある所（2026-11-28 本人指示）。ツリーの選んでいる行と同じ明るい黄色にする。
+     次のファイルを開くまで消さない。マウスを乗せたとき、一覧を開いているときも、この色を保つ */
+  .bm-chip.current, .bm-chip.current:hover, .bm-chip.current.open { background: #fff59d; box-shadow: inset 0 0 0 1px #e0c341; font-weight: bold; }
   /* ボタンを押すと開く一覧。名前を切らないよう、幅は中身に合わせ、帯の幅を超える名前だけ折り返す */
   #bmList { position: absolute; z-index: 60; width: max-content; max-width: calc(100% - 8px); overflow: auto;
     padding: 4px; background: #fff; border: 1px solid #999; border-radius: 4px; box-shadow: 0 4px 10px rgba(0,0,0,.25); }
@@ -266,6 +269,8 @@
   .bm-row-name { overflow-wrap: anywhere; }
   /* ブックマークに入っている行は、帯の階段のリンクと同じ色と下線にする。何も付けていない行は、途中のフォルダ */
   .bm-row.is-bm .bm-row-name { color: #1a4f8a; text-decoration: underline; }
+  /* 本文で開いているファイル（登録していなければ、いちばん近い登録済みのフォルダ）の行（2026-11-28） */
+  .bm-row.current, .bm-row.current:hover { background: #fff59d; font-weight: bold; }
   /* 場所が見つからないブックマーク（消したか、移したもの）。薄くし、名前に取り消し線を引く */
   .bm-dead { opacity: .55; }
   .bm-dead .bm-chip-name, .bm-row.is-bm.bm-dead .bm-row-name { text-decoration: line-through; }
@@ -286,8 +291,8 @@
   .tree-file.xlink {
     background: #ffe3a0; border-radius: 3px; box-shadow: 0 0 0 2px #f6b93b;
   }
-  /* 帯のボタンと一覧の行も同じ色で光らせる。ツリーの行を押したときは、そのブックマークが入っているボタンを2秒だけ光らせる */
-  .bm-chip.xlink, .bm-chip.bm-hit, .bm-row.xlink {
+  /* 帯のボタンと一覧の行も同じ色で光らせる。開いているファイルの色（.current）より後ろに置いて、乗せている間はこちらを優先させる */
+  .bm-chip.xlink, .bm-row.xlink {
     background: #ffe3a0; box-shadow: 0 0 0 2px #f6b93b;
   }
   /* ===== ブックマークの地図（2026-11-14 本人指示） =====
@@ -665,8 +670,6 @@
   });
   treeEl.addEventListener('mouseleave', function () { guideHoverRow = null; updateTreeGuide(); });
   function onTreeClick(e) {
-    // 押した行と同じパスのブックマーク行を、ブックマーク欄の一番上へ寄せる（2026-09-22 本人指示）
-    revealBmRow(treeHoverPath(e.target));
     // 差分ボタン（±）：そのファイル／フォルダだけの差分を表示
     var d = e.target.closest('.tree-d-btn');
     if (d) { e.stopPropagation(); showDiff(d.dataset.path); return; }
@@ -845,6 +848,75 @@
     var lp = String(p).toLowerCase();
     return !!root && (lp === root || lp.indexOf(root + String.fromCharCode(92)) === 0);
   }
+  // ===== 右クリックの「ファイル構造をコピー」と「中身をコピー」（2026-11-28 本人指示） =====
+  // 構造は、左のツリーに出ているもの（treeData）を、├── と └── の木の形にして写す。ツリーに出ないもの（除外のフォルダ、深さの上限より下）は入らない
+  var STRUCT_CONFIRM_LINES = 3000;   // これより行が多いときは、写す前に確かめる（01_myrepo は約4万6千行ある）
+  function buildStructText(node) {
+    var BAR = '│   ', GAP = '    ', TEE = '├── ', END = '└── ';
+    var lines = [node.name + '/'];
+    (function walk(items, prefix) {
+      items.forEach(function (it, i) {
+        var last = i === items.length - 1;
+        lines.push(prefix + (last ? END : TEE) + it.name + (it.children ? '/' : ''));
+        if (it.children) walk(it.children, prefix + (last ? GAP : BAR));
+      });
+    })(node.children || [], '');
+    return lines.join('\n') + '\n';
+  }
+  function copyStructure(p) {
+    var node = nodeMap[String(p).toLowerCase()];
+    if (!node) { flashMsg('ツリーにこのフォルダがまだありません。「更新」を押してから、もう一度試してください', '#c00'); return; }
+    var text = buildStructText(node), count = text.split('\n').length - 2;   // フォルダ自身の行は数えない
+    if (count > STRUCT_CONFIRM_LINES
+      && !window.confirm('「' + node.name + '」の中は ' + count.toLocaleString('ja-JP') + ' 行あります。\nファイル構造を全部コピーしますか？')) return;
+    copyText(text).then(function () {
+      flashMsg('ファイル構造をコピーしました: ' + node.name + '（' + count.toLocaleString('ja-JP') + ' 行）');
+    }, function () { flashMsg('ファイル構造をコピーできませんでした', '#c00'); });
+  }
+  // 中身のコピーを出すのは、文字のファイルだけ。画像（.svg は文字なので出す）、PDF、まとめたファイル（zip など）には出さない。
+  // TEXT_EXT と EDIT_EXT は本文を文字で出す種類。それに、本文は別の形で出すが中身は文字の種類と、ソースの種類を足す
+  function isTextFile(name) {
+    var ext = extOf(name);
+    return ext === '' || TEXT_EXT.indexOf(ext) >= 0 || EDIT_EXT.indexOf(ext) >= 0
+      || ['.html', '.htm', '.md', '.svg', '.puml', '.mm', '.diff', '.patch', '.ts', '.tsx', '.jsx', '.java', '.c', '.h', '.cpp', '.cs', '.go', '.rs', '.rb', '.mmd'].indexOf(ext) >= 0;
+  }
+  // ファイルのバイト列を文字にする。まず UTF-8 で読み、合わなければ Shift_JIS で読む（.ps1 や CSV に Shift_JIS のものがあるため）。
+  // UTF-8 と UTF-16 の BOM（先頭の印）は TextDecoder が外す
+  function utf16Of(buf) {
+    var head = new Uint8Array(buf, 0, Math.min(buf.byteLength, 2));
+    if (head.length === 2 && head[0] === 0xFF && head[1] === 0xFE) return 'utf-16le';
+    if (head.length === 2 && head[0] === 0xFE && head[1] === 0xFF) return 'utf-16be';
+    return '';
+  }
+  function decodeFileBytes(buf) {
+    var wide = utf16Of(buf);
+    if (wide) return new TextDecoder(wide).decode(buf);
+    try { return new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch (e) {}
+    try { return new TextDecoder('shift_jis', { fatal: true }).decode(buf); } catch (e) {}
+    return new TextDecoder('utf-8').decode(buf);   // どちらでもなければ、読めない文字を置き換えて返す
+  }
+  // 中身は serve から読む（本文の表示と同じ窓口。閲覧範囲と、読ませないファイルの決まりも同じ）
+  function copyFileText(p) {
+    flashMsg('中身を読んでいます…', '#888');
+    var got = fetch(toUrl(p), { cache: 'no-store' }).then(function (r) {
+      if (!r.ok) throw new Error(r.status === 403 ? 'このファイルは読めない決まりです' : 'ファイルを読めませんでした（' + r.status + '）');
+      return r.arrayBuffer();
+    }).then(function (buf) {
+      // 文字のファイルでないもの（先頭に 0 のバイトがある）は写さない。UTF-16 は 0 のバイトを含むので除く
+      if (!utf16Of(buf)) {
+        var bytes = new Uint8Array(buf);
+        for (var i = 0, n = Math.min(bytes.length, 8000); i < n; i++) {
+          if (bytes[i] === 0) throw new Error('文字のファイルではないので、コピーしませんでした');
+        }
+      }
+      return decodeFileBytes(buf);
+    });
+    got.then(function (text) {
+      return copyText(text).then(function () {
+        flashMsg('中身をコピーしました: ' + baseName(p) + '（' + text.length.toLocaleString('ja-JP') + ' 文字）');
+      }, function () { flashMsg('クリップボードに書き込めませんでした', '#c00'); });
+    }).catch(function (err) { flashMsg(String(err && err.message || '中身をコピーできませんでした'), '#c00'); });
+  }
   // 下のツリーと上のツリーで同じメニューを出す
   function onTreeContextMenu(e) {
     var row = e.target.closest('.tree-file, .tree-folder-name');
@@ -854,6 +926,9 @@
     if (!p) return;
     var isFolder = row.classList.contains('tree-folder-name');
     var items = [];
+    // コピーは、いちばん使う項目なので先頭に置く（2026-11-28 本人指示）
+    if (isFolder) items.push({ label: '🌳 ファイル構造をコピー', run: function () { copyStructure(p); } });
+    else if (isTextFile(baseName(p))) items.push({ label: '📋 中身をコピー', run: function () { copyFileText(p); } });
     if (BM_ENABLED) items.push({
       label: (isBm(p) ? '★ ブックマークから外す' : '★ ブックマークに登録') + '：' + baseName(p),
       run: function () {
@@ -996,6 +1071,7 @@
     currentWin = winPath;
     // 選んだ場所の階層は、いつも本文で開いているファイルの道筋にする（2026-11-03 本人指示）。ツリーに出ないファイルも、パスから道筋を作る
     syncTopTree(winPath);
+    markOpenBm();   // ブックマークの帯で、開いたファイルのある所を黄色にする（2026-11-28 本人指示）
     watchGone = '';   // 開き直したので、閲覧範囲から外していたファイルでも、自動の読み直しの確かめを再開する
     var url = toUrl(winPath);
     var ext = extOf(winPath);
@@ -1390,6 +1466,7 @@
     if (shown.prefix) { document.getElementById('editBtn').style.display = 'none'; return; }   // 差分の表示は showDiff と同じく currentWin を変えない
     currentWin = shown.p;
     syncTopTree(shown.p);
+    markOpenBm();
     updateBmBtn();
     document.getElementById('editBtn').style.display = (EDIT_EXT.indexOf(extOf(shown.p)) >= 0) ? '' : 'none';
     revealInTree(shown.p);
@@ -2457,6 +2534,7 @@
     bmListKey = bmKey(g.path);
     chip.classList.add('open');
     bmListEl.innerHTML = bmRowsHtml(g.node, 0);
+    markOpenBm();   // 開いているファイルの行を黄色にする（2026-11-28）
     bmListEl.style.display = 'block';
     bmListEl.style.left = '0px';
     var bar = bmBarEl.getBoundingClientRect(), c = chip.getBoundingClientRect();
@@ -2537,6 +2615,7 @@
     });
     bmBarItemsEl.innerHTML = html;
     bmBarEl.style.display = '';
+    markOpenBm();   // 描き直すとボタンが作り直されるので、開いているファイルの色を付け直す（2026-11-28）
     if (reopen) {
       for (var i = 0; i < bmGroups.length; i++) {
         if (bmKey(bmGroups[i].path) === reopen) { openBmList(i); break; }
@@ -3034,25 +3113,41 @@
     for (var i = 0; i < els.length; i++) els[i].classList.add('xlink');
     xlinkEls = els; xlinkKey = mark;
   }
-  // ツリーの行を押したとき、そのブックマークが入っている帯のボタンを2秒だけ光らせる（2026-09-22 本人指示。2026-11-03 帯に移した）。
-  // ブックマークに無い行を押したときは光らせない
-  var bmHitEl = null, bmHitTimer = 0;
-  function revealBmRow(p) {
-    var key = pathKey(p);
-    if (!BM_ENABLED || !key || !bmBarItemsEl) return false;
-    var els = bmRowsFor(key);
-    if (!els.length) return false;
-    var el = els[0];
-    if (bmHitEl) bmHitEl.classList.remove('bm-hit');
-    el.classList.add('bm-hit'); bmHitEl = el;
-    clearTimeout(bmHitTimer);
-    bmHitTimer = setTimeout(function () {
-      el.classList.remove('bm-hit');
-      if (bmHitEl === el) bmHitEl = null;
-    }, 2000);
-    return true;
+  // 本文で開いているファイルが、どのブックマークにあるかを、黄色で示し続ける（2026-11-28 本人指示。
+  // 「今開いているファイルの場所のブックマークがちょっと色が変わって、どのブックマークが開かれているかが分かるようにする」）。
+  // 帯のボタンは、開いているファイルを含むブックマークのあるボタン。一覧の行は、開いているファイルの行、
+  // 登録していなければ、登録したフォルダのうち、いちばん近いもの。次のファイルを開くまで消さない。
+  // 前は、ツリーの行を押すと2秒だけ光った（2026-09-22）。この色に置き換えた
+  // 開いているファイルに対応する、登録した場所の鍵を返す（無ければ空）
+  function bmOpenKey() {
+    var cur = pathKey(currentWin).replace(/\\+$/, ''), best = '';
+    if (!BM_ENABLED || !cur) return '';
+    getBm().forEach(function (b) {
+      var k = pathKey(b.path).replace(/\\+$/, '');
+      if (!k) return;
+      var hit = cur === k || (cur.indexOf(k + '\\') === 0 && (b.dir || !!nodeMap[k]));
+      if (hit && k.length > best.length) best = k;
+    });
+    return best;
   }
-  treeEl.addEventListener('mouseover', function (e) { setXlink(treeHoverPath(e.target), 'tree'); });
+  function markOpenBm() {
+    if (!bmBarItemsEl) return;
+    bmBarItemsEl.querySelectorAll('.bm-chip.current').forEach(function (c) { c.classList.remove('current'); });
+    if (bmListEl) bmListEl.querySelectorAll('.bm-row.current').forEach(function (r) { r.classList.remove('current'); });
+    var key = bmOpenKey();
+    if (!key) return;
+    var i = bmChipOfKey[key];
+    if (i !== undefined) {
+      var chip = bmBarItemsEl.querySelector('.bm-chip[data-group="' + i + '"]');
+      if (chip) chip.classList.add('current');
+    }
+    if (bmListKey) {
+      bmListEl.querySelectorAll('.bm-row').forEach(function (r) {
+        if (pathKey(r.dataset.path) === key) r.classList.add('current');
+      });
+    }
+  }
+  treeEl.addEventListener('mouseover',function (e) { setXlink(treeHoverPath(e.target), 'tree'); });
   treeEl.addEventListener('mouseleave', clearXlink);
   bmBarEl.addEventListener('mouseover', function (e) { setXlink(bmHoverPath(e.target), 'bm'); });
   bmBarEl.addEventListener('mouseleave', clearXlink);
