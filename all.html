@@ -45,7 +45,7 @@
   .bm-only-note { display: none; }
   .menu.bm-only .bm-only-note { display: block; }
   /* 下の欄にファイルを出しているフォルダの行 */
-  .tree-folder-name.dir-selected { background: #fff59d; border-color: #e0c341; }
+  .tree-folder-name.dir-selected { background: #fff59d !important; border-color: #e0c341 !important; }
   /* ドラッグで左メニュー幅を変える境界バー */
   .dragbar {
     flex: 0 0 6px; cursor: col-resize; background: #ccc;
@@ -222,7 +222,14 @@
     box-shadow: 0 1px 2px rgba(0,0,0,0.12);
     font-weight: 600;
   }
-  .tree-folder-name:hover { background: #dbe6f3; border-color: #b6cbe4; }
+  /* フォルダの行の地の色は水色にし、一番上の段を濃く、深くなるほど薄くする（2026-11-29 本人指示「トップフォルダからサブフォルダになるにつれて色が薄くなる。水色」）。
+     4段目より深い段は、4段目と同じ色。下のツリーと、選んだ場所の階層の両方に効く */
+  .tree-folder-name { background: #b9dcf3; border-color: #9cc9e8; }
+  .tree-folder-content .tree-folder-name { background: #d0e8f8; border-color: #b4d8f0; }
+  .tree-folder-content .tree-folder-content .tree-folder-name { background: #e2f1fb; border-color: #c8e2f4; }
+  .tree-folder-content .tree-folder-content .tree-folder-content .tree-folder-name { background: #eff8fd; border-color: #d6eaf6; }
+  /* マウスを乗せた行は、地の色を変えず、濃い青の枠で示す（地の色を変えると、段の色と見分けがつかないため） */
+  .tree-folder-name:hover { border-color: #1f6fb2 !important; box-shadow: 0 0 0 1px #1f6fb2; }
   .tree-folder-icon { display: inline-block; width: 1.4em; flex: 0 0 auto; color: #555; }
   .tree-folder-label { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; }
   /* 作業フォルダ直下のフォルダの行に、中のファイルの数を薄い棒と数字で出す（2026-11-01 本人指示。ヒートマップ）。
@@ -322,7 +329,7 @@
      色は★と同じ黄系1色だけにする（色数を増やさない）。
      hover の指定より後ろに置いて、重なったときはこちらを優先させる */
   .tree-folder-name.xlink {
-    background: #ffe3a0; border-color: #dfae37; box-shadow: 0 0 0 2px #f6b93b;
+    background: #ffe3a0 !important; border-color: #dfae37 !important; box-shadow: 0 0 0 2px #f6b93b;
   }
   .tree-file.xlink {
     background: #ffe3a0; border-radius: 3px; box-shadow: 0 0 0 2px #f6b93b;
@@ -652,7 +659,7 @@
     var n = topCounts[it.path.toLowerCase()];
     var has = n !== undefined;
     return '<span class="tree-folder-name' + (has ? ' has-count' : '') + '" data-path="' + esc(it.path) + '" data-open="' + isOpen + '">'
-      + (has ? '<span class="tree-count-bar" style="width:' + countBarWidth(n) + '%;"></span>' : '')
+      // 中のファイルの多さの棒（2026-11-01）は、2026-11-29 本人指示「ごちゃごちゃして見づらい」で出すのをやめた
       + '<span class="tree-c-copy" data-path="' + esc(it.path) + '" title="パスをコピー">c</span>'
       + '<span class="tree-folder-label">' + esc(it.name) + '</span>'
       + kidsCountHtml(it)
