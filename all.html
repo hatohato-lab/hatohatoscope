@@ -22,12 +22,18 @@
   /* ===== 左のツリーはフォルダだけにし、ファイルは下半分の欄に出す（2026-11-28 本人指示。Windows のエクスプローラーの形） =====
      ツリーのファイルの行は消さずに隠すだけにする（右クリック、ブックマーク、git の色、絞り込みの仕組みをそのまま使うため）。
      「ファイル名で絞り込み」を使っている間（.filtering）は、今までどおりツリーにファイルを混ぜて出し、下の欄は隠す */
-  .menu.files-split #tree { flex: 1 1 0; }
+  .menu.files-split #tree { flex: var(--tree-grow, 1) 1 0; }
   .menu.files-split:not(.filtering) #tree .tree-file { display: none !important; }
   .file-pane { display: none; }
   .menu.files-split:not(.filtering) .file-pane {
-    display: flex; flex-direction: column; flex: 1 1 0; min-height: 0;
-    margin-top: 6px; border-top: 3px solid #1a4f8a; }
+    display: flex; flex-direction: column; flex: var(--files-grow, 1) 1 0; min-height: 0; }
+  /* ツリーとファイルの欄の境界線。上下にドラッグで動かし、ダブルクリックで半分ずつに戻す（2026-11-29 本人指示「境界線は動くように」）。
+     動かした割合は覚えておく（allViewerFilePaneRatio）。割合は --tree-grow と --files-grow で、メニューに付ける */
+  .pane-split { display: none; }
+  .menu.files-split:not(.filtering) .pane-split {
+    display: block; flex: 0 0 auto; height: 6px; margin-top: 3px; cursor: row-resize;
+    border-bottom: 3px solid #1a4f8a; }
+  .pane-split:hover, .pane-split.dragging { background: #9cc9e8; }
   .file-pane-head { flex: 0 0 auto; padding: 4px 4px; font-size: 14px; font-weight: bold; color: #000;
     background: #eaf6fc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #fileList { flex: 1 1 0; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 2px 0 2px 4px; }
@@ -431,6 +437,7 @@
     </div>
     <div id="tree"><div class="loading">読込中...</div></div>
     <!-- 上のツリーで押したフォルダの中のファイル（2026-11-28 本人指示） -->
+    <div class="pane-split" id="paneSplit" title="上下にドラッグで、ツリーとファイルの欄の高さを変える（ダブルクリックで半分ずつに戻す）"></div>
     <div class="file-pane" id="filePane">
       <div class="file-pane-head" id="filePaneHead">ファイル</div>
       <div id="fileList"><div class="file-empty">上のツリーでフォルダを押すと、中のファイルをここに出します</div></div>
@@ -4069,6 +4076,59 @@
     });
     document.addEventListener('mouseup', stop);
     window.addEventListener('blur', stop);
+  })();
+
+  // ===== ツリーとファイルの欄の境界線（2026-11-29 本人指示「境界線は動くように。最初は今のままでよい」） =====
+  // 割合は、ツリーの高さ ÷（ツリー＋ファイルの欄）。最初は 0.5。どちらの欄も 60px より小さくしない
+  (function () {
+    var menu = document.querySelector('.menu');
+    var bar = document.getElementById('paneSplit');
+    var tree = document.getElementById('tree');
+    var pane = document.getElementById('filePane');
+    var iframe = document.getElementById('viewer');
+    var KEY = 'allViewerFilePaneRatio';
+    if (!menu || !bar || !tree || !pane) return;
+    function setRatio(r) {
+      r = Math.min(0.95, Math.max(0.05, r));
+      menu.style.setProperty('--tree-grow', String(r));
+      menu.style.setProperty('--files-grow', String(1 - r));
+      return r;
+    }
+    var saved = null;
+    try { saved = parseFloat(localStorage.getItem(KEY)); } catch (e) {}
+    if (saved > 0 && saved < 1) setRatio(saved);
+    var drag = null;
+    function stop() {
+      if (!drag) return;
+      try { localStorage.setItem(KEY, String(drag.r)); } catch (e) {}
+      drag = null;
+      bar.classList.remove('dragging');
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      if (iframe) iframe.style.pointerEvents = '';
+    }
+    bar.addEventListener('mousedown', function (e) {
+      if (e.button !== 0) return;
+      var th = tree.getBoundingClientRect().height, ph = pane.getBoundingClientRect().height;
+      drag = { y: e.clientY, th: th, total: th + ph, r: th / Math.max(1, th + ph) };
+      bar.classList.add('dragging');
+      document.body.style.cursor = 'row-resize';
+      document.body.style.userSelect = 'none';
+      if (iframe) iframe.style.pointerEvents = 'none';
+      e.preventDefault();
+    });
+    document.addEventListener('mousemove', function (e) {
+      if (!drag) return;
+      if (e.buttons === 0) { stop(); return; }
+      var h = Math.min(drag.total - 60, Math.max(60, drag.th + e.clientY - drag.y));
+      drag.r = setRatio(h / Math.max(1, drag.total));
+    });
+    document.addEventListener('mouseup', stop);
+    window.addEventListener('blur', stop);
+    bar.addEventListener('dblclick', function () {
+      setRatio(0.5);
+      try { localStorage.removeItem(KEY); } catch (e) {}
+    });
   })();
 
   // 下モードのメニュー高さの範囲（画面を全部覆わないよう上限を付ける）
