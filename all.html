@@ -387,6 +387,8 @@
   .top-head .top-up-btn { font-size: 12px; padding: 1px 8px; margin: 0 0 0 4px; cursor: pointer; }
   .top-head .top-up-btn:hover { background: #1a4f8a; color: #fff; border-color: #1a4f8a; }
   .top-head .top-up-btn.active { background: #1a4f8a; color: #fff; border-color: #1a4f8a; font-weight: bold; }
+  /* 開いているファイルで押しても表示が変わらないボタンは、薄くして押せなくする（2026-11-29 本人指示「ボタンが機能していない」） */
+  .top-head .top-up-btn:disabled, .top-head .top-up-btn:disabled:hover { background: #f0f0f0; color: #888; border-color: #ccc; cursor: default; font-weight: normal; }
   /* 高さは並べた段の数に合わせる（2026-11-03。前は高さを決めて下端のつまみで変えていた）。段がとても多いときだけ欄の中で送る */
   #topTree { max-height: 45vh; overflow-y: auto; overflow-x: hidden; }
   .top-empty { font-size: 13px; color: #333; padding: 2px 4px; }
@@ -3487,6 +3489,7 @@
     topTreeEl.scrollTop = 0;
     paintGit(topTreeEl);
     markTopTarget();
+    updateTopUpBtns();
   }
   // 道筋の一番下のファイルに、下のツリーと同じ印（a.active の黄色）を付ける
   function markTopTarget() {
@@ -3546,8 +3549,19 @@
   }
   // 「1つ上」から「4つ上」と「一番上」の切り替え。押したら、いま選んでいるものの道筋を描き直す
   var topUpBtns = Array.prototype.slice.call(document.querySelectorAll('.top-up-btn'));
+  // 開いているファイルの上にある段の数（n）より多く上を選んでも、出る段は n のまま変わらない（2026-11-29）。
+  // そこで、出る段が変わらないボタンは押せなくし、いま実際に出ている段数のボタンを選んだ印にする。
+  // 覚えている選び方（topUp）は変えないので、奥のファイルを開くと、元の段数で出る
   function updateTopUpBtns() {
-    topUpBtns.forEach(function (b) { b.classList.toggle('active', topUpOf(b.dataset.up) === topUp); });
+    if (!topUpBtns) return;   // 道筋を先に描いたとき（ボタンの一覧を作る前）は、あとの updateTopUpBtns() に任せる
+    var n = topTarget && treeData ? topAncestors(topTarget).length : -1;
+    topUpBtns.forEach(function (b) {
+      var v = topUpOf(b.dataset.up);
+      if (n < 0) { b.disabled = false; b.classList.toggle('active', v === topUp); return; }
+      var shown = Math.min(topUp, n);   // いま出ている段の数
+      b.disabled = v === Infinity ? n <= 4 : v > n;
+      b.classList.toggle('active', !b.disabled && (v === Infinity ? (topUp === Infinity && n > 4) : (v === shown && !(topUp === Infinity && n > 4))));
+    });
   }
   topUpBtns.forEach(function (b) {
     b.addEventListener('click', function () {
