@@ -2935,7 +2935,11 @@
     var chip = e.target.closest('.bm-chip');
     if (!chip) return;
     if (bmListKey === bmKey(chip.dataset.path)) closeBmList();
-    else openBmList(parseInt(chip.dataset.group, 10));
+    else {
+      openBmList(parseInt(chip.dataset.group, 10));
+      // ボタンはフォルダそのものなので、左のツリーでもそのフォルダを開いて一番上に出し、下の欄に中のファイルを出す（2026-11-29 本人指示）
+      revealFolderInTree(chip.dataset.path);
+    }
   });
   // 一覧の外を押したら閉じる。本文の枠の中を押したときは hookIframeKeys が閉じる
   document.addEventListener('mousedown', function (e) {
