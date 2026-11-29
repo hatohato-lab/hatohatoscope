@@ -762,7 +762,9 @@
       var c = f.nextElementSibling;
       if (c) c.style.display = isOpen ? 'none' : 'block';
       if (isOpen) rmOpen(f.dataset.path); else addOpen(f.dataset.path);
-      // 選んだ場所の階層は動かさない（2026-11-03 本人指示。階層はいつも本文で開いているファイルの道筋にする）
+      // 選んだ場所の階層も、押したフォルダの道筋に切り替える（2026-11-29 本人指示「フォルダを押しても階層が切り替わらない」。
+      // 2026-11-03 の「階層はいつも本文で開いているファイルの道筋にする」を、この指示で改めた）
+      syncTopTree(f.dataset.path, { dir: true, force: true });
       showFiles(f.dataset.path);   // 押したフォルダの中のファイルを、下の欄に出す（2026-11-28）
       return;
     }
@@ -2096,11 +2098,13 @@
   function revealNearestFolder(winPath) {
     var d = dirName(String(winPath).replace(/\//g, '\\'));
     while (d && !nodeMap[d.toLowerCase()]) d = dirName(d);
-    if (d) revealFolderInTree(nodeMap[d.toLowerCase()].path);
+    if (d) revealFolderInTree(nodeMap[d.toLowerCase()].path, true);
   }
   // ツリー内の同じフォルダを探し、祖先ごと展開して強調表示する（見つかれば true）。
   // 選んだ場所の階層は動かさない（2026-11-03 本人指示。階層はいつも本文で開いているファイルの道筋にする）
-  function revealFolderInTree(winPath) {
+  // keepTop が真のときは、選んだ場所の階層を動かさない（階層の段を押したとき、ツリーに無いファイルの近くのフォルダを見せるとき）。
+  // それ以外は、階層もそのフォルダの道筋に切り替える（2026-11-29 本人指示）
+  function revealFolderInTree(winPath, keepTop) {
     var norm = winPath.replace(/\//g, '\\').toLowerCase();
     var names = treeEl.querySelectorAll('.tree-folder-name');
     for (var i = 0; i < names.length; i++) {
@@ -2121,6 +2125,7 @@
         pnode = pnode.parentElement;
       }
       scrollTreeItemToTop(f);
+      if (!keepTop) syncTopTree(f.dataset.path, { dir: true, force: true });
       showFiles(f.dataset.path);   // そのフォルダの中のファイルを、下の欄に出す（2026-11-28）
       // どこに飛んだか分かるよう一瞬ハイライトする
       f.style.background = '#d6e4f5';
@@ -3429,7 +3434,8 @@
   }
   var topUp = 2;
   try { topUp = topUpOf(localStorage.getItem(TOP_UP_KEY)); } catch (e) {}
-  var topTarget = '';          // 道筋を出しているファイルのパス（本文で開いているファイル）
+  var topTarget = '';          // 道筋を出しているもののパス（本文で開いているファイルか、押したフォルダ）
+  var topTargetDir = false;    // 道筋の一番下が、フォルダか（2026-11-29。フォルダを押したら、そのフォルダの道筋に切り替える）
   var topHoverRow = null;
 
   function attrSel(p) { return String(p).replace(/\\/g, '\\\\').replace(/"/g, '\\"'); }
@@ -3473,7 +3479,7 @@
   // 道筋を描く。上のフォルダから順に入れ子で並べ、一番下に本文で開いているファイルを置く
   function drawTopTree() {
     if (!topTarget) {
-      topTreeEl.innerHTML = '<div class="top-empty">ファイルを開くと、ここにそのファイルまでの道筋が出ます</div>';
+      topTreeEl.innerHTML = '<div class="top-empty">ファイルを開くか、フォルダを押すと、ここにそこまでの道筋が出ます</div>';
       return;
     }
     var anc = topAncestors(topTarget);
@@ -3484,7 +3490,8 @@
         + '<div class="tree-folder-content" style="display:block;">';
       close = '</div></div>' + close;
     });
-    html += fileRowHtml(topNodeOf(topTarget, false));
+    html += topTargetDir ? '<div class="tree-folder">' + folderRowHtml(topNodeOf(topTarget, true), false) + '</div>'
+      : fileRowHtml(topNodeOf(topTarget, false));
     topTreeEl.innerHTML = html + close;
     topTreeEl.scrollTop = 0;
     paintGit(topTreeEl);
@@ -3494,8 +3501,10 @@
   // 道筋の一番下のファイルに、下のツリーと同じ印（a.active の黄色）を付ける
   function markTopTarget() {
     topTreeEl.querySelectorAll('a.viewlink.active').forEach(function (x) { x.classList.remove('active'); });
+    topTreeEl.querySelectorAll('.tree-folder-name.dir-selected').forEach(function (x) { x.classList.remove('dir-selected'); });
     var row = topRowOf(topTarget);
     if (row && !row.classList.contains('tree-folder-name')) row.classList.add('active');
+    else if (row && topTargetDir) row.classList.add('dir-selected');   // 押したフォルダの段は、下のツリーの選んだ行と同じ黄色
     updateTopGuide();
   }
   // たどるべき縦線を1本だけ明るくする（下のツリーの updateTreeGuide と同じ決まり）
@@ -3510,14 +3519,16 @@
   function syncTopTree(p, opts) {
     if (!topTreeEl || !p) return;
     opts = opts || {};
-    if (!opts.force && samePath(p, topTarget)) return;
+    var dir = !!opts.dir;
+    if (!opts.force && samePath(p, topTarget) && dir === topTargetDir) return;
     topTarget = p;
+    topTargetDir = dir;
     if (treeData) drawTopTree();
   }
   // ツリーを読み直したとき（renderTree から）。まだ道筋を出していなければ、開いているファイルの道筋を出す
   function refreshTopTree() {
     if (!topTreeEl || !treeData) return;
-    if (!topTarget && currentWin) topTarget = currentWin;
+    if (!topTarget && currentWin) { topTarget = currentWin; topTargetDir = false; }
     drawTopTree();
   }
   if (topTreeEl) {
@@ -3529,6 +3540,7 @@
         // 道筋の一番下のファイル。道筋は動かさず、本文と下のツリーをそのファイルに合わせる。
         // 先に topTarget を替えるので、下のツリーを合わせても道筋は描き直さない
         topTarget = link.dataset.win;
+        topTargetDir = false;
         markTopTarget();
         openFile(link.dataset.win);
         revealInTree(link.dataset.win);
@@ -3536,7 +3548,7 @@
       }
       // 段のフォルダを押すと、下のツリーでそのフォルダまで開く。道筋は動かさない（2026-11-03 本人承認）
       var f = e.target.closest('.tree-folder-name');
-      if (f && f.dataset.path) revealFolderInTree(f.dataset.path);
+      if (f && f.dataset.path) revealFolderInTree(f.dataset.path, true);
     });
     topTreeEl.addEventListener('contextmenu', onTreeContextMenu);
     topTreeEl.addEventListener('mouseover', function (e) {
