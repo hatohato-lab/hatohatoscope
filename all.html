@@ -191,14 +191,22 @@
   #findClose:hover { background: #c00; color: #fff; }
   /* 目次ペイン（開いたMarkdown/HTMLの見出し一覧）。order:-1 で本文より左に出す。
      重ねないので本文は残りの幅に収まる（DOMの位置は動かしていない） */
-  #outlinePane { order: -1; flex: 0 0 240px; overflow: auto;
-    background: #fafafa; border-right: 1px solid #ddd; padding: 8px; display: none; }
-  .ol-head { font-size: 12px; color: #555; font-weight: bold; margin-bottom: 6px; }
-  .ol-item { font-size: 13px; padding: 2px 4px; cursor: pointer; color: #1a4f8a;
+  /* 幅は右の境目（#outlineDrag）をドラッグして変え、覚える（2026-12-26 本人指示。240px では項目が切れた）。
+     見出しは作業リストのスキルと【見た目】_14 の h1〜h4 の4段にそろえ、段ごとに字下げと字の大きさを変える。
+     本文に表示している節の項目は、背景を付けて示す（.ol-active） */
+  #outlinePane { order: -1; flex: 0 0 320px; box-sizing: border-box; overflow: auto;
+    background: #fafafa; padding: 8px; display: none; }
+  #outlineDrag { order: -1; flex: 0 0 6px; cursor: col-resize; background: #ddd; display: none; }
+  #outlineDrag:hover, #outlineDrag.dragging { background: #1a4f8a; }
+  .ol-head { font-size: 15px; color: #000; font-weight: bold; margin-bottom: 8px; }
+  .ol-item { padding: 3px 6px; cursor: pointer; color: #1a4f8a; line-height: 1.45;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-radius: 3px; }
   .ol-item:hover { background: #dbe6f3; }
-  .ol-l2 { padding-left: 16px; }
-  .ol-l3 { padding-left: 30px; font-size: 12px; }
+  .ol-item.ol-active { background: #cfe3f7; color: #000; box-shadow: inset 4px 0 0 #1a4f8a; }
+  .ol-l1 { padding-left: 6px; font-size: 17px; font-weight: bold; }
+  .ol-l2 { padding-left: 20px; font-size: 16px; }
+  .ol-l3 { padding-left: 34px; font-size: 15px; }
+  .ol-l4 { padding-left: 48px; font-size: 14px; }
   #outlineBtn { flex: 0 0 auto; font-size: 12px; padding: 3px 8px; cursor: pointer; display: none; }
   #outlineBtn.on { background: #1a4f8a; color: #fff; border-color: #1a4f8a; }
   /* 最大化（2026-10-07 本人指示）。表示中のファイルだけを画面いっぱいに出す。
@@ -209,7 +217,7 @@
     border: 1px solid #999; border-radius: 4px; box-shadow: 0 1px 4px rgba(0,0,0,.25); }
   #restoreBtn:hover { background: #e8eefc; }
   body.maximized .menu, body.maximized .dragbar, body.maximized .url-bar, body.maximized .bm-bar,
-  body.maximized #fileTitle, body.maximized #outlinePane { display: none !important; }
+  body.maximized #fileTitle, body.maximized #outlinePane, body.maximized #outlineDrag { display: none !important; }
   body.maximized #restoreBtn { display: block; }
   /* 本文側は残りの幅いっぱい。flex-basis:0 にして目次の有無で自動的に幅が決まるようにする */
   #viewer { flex: 1 1 0; min-width: 0; height: 100%; border: none; }
@@ -495,6 +503,7 @@
       <iframe id="viewer" style="display:none;"></iframe>
       <div id="pdfPane" style="display:none;"></div>
       <div id="outlinePane"></div>
+      <div id="outlineDrag" title="ドラッグで目次の幅を変更"></div>
       <textarea id="editor" style="display:none;width:100%;height:100%;border:none;padding:12px;font-family:Consolas,monospace;font-size:14px;box-sizing:border-box;resize:none;"></textarea>
       <!-- ブックマークの地図（2026-11-14 本人指示。帯の「地図」ボタンで、本文の欄の上に重ねて出す） -->
       <div id="bmMap" style="display:none;">
@@ -3598,18 +3607,23 @@
     var has = outlineTargets.length > 0;
     btn.style.display = has ? 'inline-block' : 'none';   // CSS既定がnoneのため明示する
     btn.classList.toggle('on', has && !outlineHidden());
-    pane.style.display = (has && !outlineHidden()) ? 'block' : 'none';
+    var shown = has && !outlineHidden();
+    pane.style.display = shown ? 'block' : 'none';
+    document.getElementById('outlineDrag').style.display = shown ? 'block' : 'none';
+    if (shown) updateOutlineActive();
   }
+  // 見出しは h1〜h4 の4段を拾う。作業リストのスキルと【見た目】_14 の文書が、この4段で書くため（2026-12-26）
   function buildOutline() {
     var pane = document.getElementById('outlinePane');
     outlineTargets = [];
+    outlineActive = -1;
     pane.innerHTML = '';
     var ext = extOf(currentWin || '');
     if (ext === '.md' || ext === '.html' || ext === '.htm') {
       var doc;
       try { doc = iframe.contentDocument; } catch (e) { doc = null; }
       if (doc) {
-        var hs = doc.querySelectorAll('h1, h2, h3');
+        var hs = doc.querySelectorAll('h1, h2, h3, h4');
         if (hs.length >= 2) {
           var html = '<div class="ol-head">目次（' + hs.length + '）</div>';
           for (var i = 0; i < hs.length; i++) {
@@ -3619,11 +3633,86 @@
           }
           pane.innerHTML = html;
           outlineTargets = Array.prototype.slice.call(hs);
+          // 本文のどこが動いても（ページ全体でも、中の枠でも）拾えるよう、捕捉の段階で受ける
+          doc.addEventListener('scroll', scheduleOutlineActive, true);
+          try { iframe.contentWindow.addEventListener('resize', scheduleOutlineActive); } catch (e) {}
         }
       }
     }
     applyOutlineVisibility();
   }
+
+  // ===== 目次：本文に表示している節の項目に背景を付ける（2026-12-26 本人指示） =====
+  // 本文の上から 80px の線より上に頭が出た見出しのうち、いちばん下のものを「いま表示している節」とする。
+  // まだどの見出しも線を越えていないときは、最初の見出しにする。
+  // 印を付けた項目が目次の欄の外にあれば、欄の中だけをスクロールして見える所へ出す（外側のページは動かさない）
+  var outlineActive = -1;
+  var outlineRaf = 0;
+  function scheduleOutlineActive() {
+    if (outlineRaf) return;
+    outlineRaf = requestAnimationFrame(function () { outlineRaf = 0; updateOutlineActive(); });
+  }
+  function updateOutlineActive() {
+    var pane = document.getElementById('outlinePane');
+    if (!outlineTargets.length || pane.style.display === 'none') return;
+    var idx = 0;
+    for (var i = 0; i < outlineTargets.length; i++) {
+      var r;
+      try { r = outlineTargets[i].getBoundingClientRect(); } catch (e) { continue; }
+      if (r.width === 0 && r.height === 0) continue;   // 畳まれた中など、表示されていない見出しは飛ばす
+      if (r.top <= 80) idx = i; else break;
+    }
+    if (idx === outlineActive) return;
+    outlineActive = idx;
+    var items = pane.querySelectorAll('.ol-item');
+    for (var j = 0; j < items.length; j++) items[j].classList.toggle('ol-active', j === idx);
+    var it = items[idx];
+    if (!it) return;
+    var top = it.offsetTop - pane.offsetTop, bottom = top + it.offsetHeight;
+    if (top < pane.scrollTop + 30) pane.scrollTop = Math.max(0, top - 30);
+    else if (bottom > pane.scrollTop + pane.clientHeight - 10) pane.scrollTop = bottom - pane.clientHeight + 30;
+  }
+
+  // ===== 目次の幅を、右の境目のドラッグで変える（2026-12-26 本人指示。幅は覚える） =====
+  (function () {
+    var pane = document.getElementById('outlinePane');
+    var bar = document.getElementById('outlineDrag');
+    var KEY = 'allViewerOutlineWidth';
+    function clamp(w) { w = parseInt(w, 10); if (isNaN(w)) return 320; return Math.max(180, Math.min(600, w)); }
+    var saved = null;
+    try { saved = localStorage.getItem(KEY); } catch (e) {}
+    pane.style.flexBasis = clamp(saved || 320) + 'px';
+    var dragging = false;
+    function stop() {
+      if (!dragging) return;
+      dragging = false;
+      bar.classList.remove('dragging');
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      iframe.style.pointerEvents = '';
+      try { localStorage.setItem(KEY, String(clamp(pane.style.flexBasis))); } catch (e) {}
+    }
+    bar.addEventListener('mousedown', function (e) {
+      dragging = true;
+      bar.classList.add('dragging');
+      document.body.style.cursor = 'col-resize';
+      document.body.style.userSelect = 'none';
+      iframe.style.pointerEvents = 'none';   // 本文の枠の上でもマウスの動きを受け取るため
+      e.preventDefault();
+    });
+    document.addEventListener('mousemove', function (e) {
+      if (!dragging) return;
+      if (e.buttons === 0) { stop(); return; }
+      pane.style.flexBasis = clamp(e.clientX - pane.getBoundingClientRect().left) + 'px';
+    });
+    document.addEventListener('mouseup', stop);
+    window.addEventListener('blur', stop);
+    // 境目をダブルクリックすると、最初の幅（320px）に戻す
+    bar.addEventListener('dblclick', function () {
+      pane.style.flexBasis = '320px';
+      try { localStorage.setItem(KEY, '320'); } catch (e) {}
+    });
+  })();
   iframe.addEventListener('load', buildOutline);
 
   // 本文の枠（iframe）の中にフォーカスがあると、外側のページはキー入力を受け取れない
@@ -3699,7 +3788,7 @@
     });
   }
   // 編集中の欄、目次、探す欄は通常の右クリックのまま
-  function viewerAreaKeepsMenu(t) { return !!t.closest('#editor, #outlinePane, #findBar'); }
+  function viewerAreaKeepsMenu(t) { return !!t.closest('#editor, #outlinePane, #outlineDrag, #findBar'); }
   var viewerAreaEl = document.querySelector('.viewer-area');
   viewerAreaEl.addEventListener('contextmenu', function (e) {
     if (viewerAreaKeepsMenu(e.target)) return;
@@ -3915,6 +4004,13 @@
     if (!item) return;
     var h = outlineTargets[parseInt(item.dataset.i, 10)];
     if (h && h.scrollIntoView) h.scrollIntoView({ block: 'start' });
+    // 文書の末尾の節は、見出しが上まで来ないので、押した項目に直接印を付ける。スクロールの知らせより後に付け直す
+    var n = parseInt(item.dataset.i, 10);
+    setTimeout(function () {
+      var items = document.querySelectorAll('#outlinePane .ol-item');
+      for (var j = 0; j < items.length; j++) items[j].classList.toggle('ol-active', j === n);
+      outlineActive = n;
+    }, 120);
   });
   function toggleOutline() {
     try { localStorage.setItem(OUTLINE_KEY, outlineHidden() ? '0' : '1'); } catch (e) {}
@@ -4036,6 +4132,7 @@
       editor.value = t;
       iframe.style.display = 'none';
       document.getElementById('outlinePane').style.display = 'none';
+      document.getElementById('outlineDrag').style.display = 'none';
       document.getElementById('outlineBtn').style.display = 'none';
       editor.style.display = 'block';
       document.getElementById('editBtn').style.display = 'none';
