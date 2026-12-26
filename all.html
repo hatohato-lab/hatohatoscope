@@ -211,7 +211,7 @@
   #outlineBtn.on { background: #1a4f8a; color: #fff; border-color: #1a4f8a; }
   /* 最大化（2026-10-07 本人指示）。表示中のファイルだけを画面いっぱいに出す。
      左のメニュー・パス欄・ファイル名の帯・目次を隠し、右上の「元に戻す」か Esc で戻す */
-  #maxBtn { font-size: 12px; padding: 3px 8px; cursor: pointer; }
+  #maxBtn { flex: 0 0 auto; font-size: 12px; padding: 3px 8px; cursor: pointer; }
   #restoreBtn { display: none; position: fixed; top: 8px; right: 14px; z-index: 10000;
     font-size: 14px; padding: 4px 12px; cursor: pointer; background: #fff; color: #000;
     border: 1px solid #999; border-radius: 4px; box-shadow: 0 1px 4px rgba(0,0,0,.25); }
@@ -337,6 +337,10 @@
   .tree-grep:hover { background: #e8eefc; }
   #bmBtn { flex: 0 0 auto; font-size: 14px; padding: 4px 7px; cursor: pointer; }
   #bmBtn.on { background: #f6b93b; border-color: #d89b1c; color: #3a2e00; }
+  /* ブックマークの帯の開け閉め（2026-12-26 本人指示。帯が本文を 126px 押し下げていた）。押し込んだ色＝帯を開いている */
+  #bmToggleBtn { flex: 0 0 auto; width: 30px; font-size: 14px; padding: 4px 0; cursor: pointer; text-align: center; }
+  #bmToggleBtn.on { background: #dbe6f3; border-color: #1a4f8a; }
+  body.bm-closed .bm-bar { display: none !important; }
   .tree-bm-star { flex: 0 0 auto; margin-right: 4px; color: #e8a11a; font-size: 12px; }
   /* ツリーとブックマーク欄の対応を示す印（2026-09-21 本人指示）。
      片方の行にマウスを乗せると、同じパスの行がもう片方でも光る。
@@ -468,8 +472,13 @@
       </div>
       <button id="copyBtn" title="パスをコピー">📋</button>
       <button id="bmBtn" title="今のパスをブックマークに登録 / 解除">★</button>
+      <!-- ブックマークの帯を開け閉めするボタン（2026-12-26 本人指示。閉じた状態は覚える） -->
+      <button id="bmToggleBtn" title="ブックマークの帯を閉じる / 開く">📑</button>
       <button id="reopenBtn" title="開いているファイルだけ読み直す（裏で書き換わった内容を反映。ページ全体は再読込しないのでツリーや位置は消えない）">再表示</button>
       <button id="diffBtn" title="このパスのgit差分を色つき表示">差分</button>
+      <!-- 目次と最大化は、ファイル名の帯をやめたので、この段に移した（2026-12-26 本人指示） -->
+      <button id="outlineBtn" title="目次の表示 / 非表示">目次</button>
+      <button id="maxBtn" style="display:none;" title="表示中のファイルを画面いっぱいに広げる（右上の「元に戻す」か Esc で戻る）">最大化</button>
       <button id="editBtn" style="display:none;">編集</button>
       <button id="saveBtn" style="display:none;">保存</button>
       <button id="cancelBtn" style="display:none;">キャンセル</button>
@@ -487,10 +496,6 @@
     </div>
     <div class="file-title" id="fileTitle" style="display:none;">
       <div class="file-title-main"><span id="fileTitleDir"></span><span id="fileTitleName"></span></div>
-      <div class="file-title-btns">
-        <button id="outlineBtn" title="目次の表示 / 非表示">目次</button>
-        <button id="maxBtn" title="表示中のファイルを画面いっぱいに広げる（右上の「元に戻す」か Esc で戻る）">最大化</button>
-      </div>
     </div>
     <div class="viewer-area">
       <!-- 本文の中を探す欄（2026-11-04 本人指示。本文の上で右ボタンを0.5秒押し続けると開く） -->
@@ -1173,7 +1178,10 @@
     titlePrefix = prefix || '';
     document.getElementById('fileTitleName').textContent = (prefix || '') + baseName(winPath);
     layoutFileTitle(winPath);
-    box.style.display = 'flex';   // 左に場所とファイル名、右上にボタンを並べる（2026-10-31 変更）
+    // 帯は画面に出さない（2026-12-26 本人指示。場所は左メニューで見られ、帯が本文を 70px 押し下げていた）。
+    // 差分の表示かどうかを帯の文字で見分ける処理があるので、帯の中身は書き続ける。最大化のボタンは、ファイルを開いたら出す
+    box.style.display = 'none';
+    document.getElementById('maxBtn').style.display = '';
   }
   // 場所の階段を描き、ファイル名の段の字下げをそろえる。ファイル名の文字（差分の頭書きを含む）は変えない。
   // 左メニューを開いている間は階段を出さない（2026-11-04 本人指示。左の「選んだ場所の階層」と同じ道筋が2か所に重なるため）。
@@ -4425,6 +4433,25 @@
   }
   document.getElementById('maxBtn').addEventListener('click', function () { setMaximized(true); });
   document.getElementById('restoreBtn').addEventListener('click', function () { setMaximized(false); });
+
+  // ===== ブックマークの帯の開け閉め（2026-12-26 本人指示「上のブックマークも邪魔なので、閉じられるようにする」） =====
+  // 上の段の 📑 を1回押すと閉じ、もう1回で開く。閉じた状態はブラウザに覚えさせ、読み直しても閉じたままにする
+  var BM_BAR_CLOSED_KEY = 'allViewerBmBarClosed';
+  var bmToggleBtn = document.getElementById('bmToggleBtn');
+  function applyBmBarClosed(closed) {
+    document.body.classList.toggle('bm-closed', closed);
+    bmToggleBtn.classList.toggle('on', !closed);
+    bmToggleBtn.title = closed ? 'ブックマークの帯を開く' : 'ブックマークの帯を閉じる';
+  }
+  var bmBarClosed = false;
+  try { bmBarClosed = localStorage.getItem(BM_BAR_CLOSED_KEY) === '1'; } catch (e) {}
+  applyBmBarClosed(bmBarClosed);
+  bmToggleBtn.addEventListener('click', function () {
+    bmBarClosed = !bmBarClosed;
+    if (bmBarClosed) { closeBmList(); closeBmMap(); }   // 帯から開いた一覧と地図も、帯と一緒に閉じる
+    applyBmBarClosed(bmBarClosed);
+    try { localStorage.setItem(BM_BAR_CLOSED_KEY, bmBarClosed ? '1' : '0'); } catch (e) {}
+  });
 
   // ===== マインドマップの画面を開くボタン（2026-11-14 本人指示「上の方にボタンをつけて、それを押すと、マインドマップの画面が開く」） =====
   // 開く URL は、使う人ごとに違うので、このファイルには書かない。最初に押したときに聞いて、ブラウザに覚えさせる（localStorage）。
