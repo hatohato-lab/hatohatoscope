@@ -58,7 +58,7 @@
      絞り込みの間は、当たった棚を全部開き、ツリー全体をスクロールする */
   #tree.shelves { display: flex; flex-direction: column; }
   #tree.shelves > * { flex: 0 0 auto; }
-  #tree.shelves > .shelf.open { flex: 0 1 auto; min-height: 185px; display: flex; flex-direction: column; }
+  #tree.shelves > .shelf.open { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
   /* 棚の名前の行は1行にする（名前、いまここ、中身の1行、フォルダの数）。8つの棚の名前の行が、低い画面でもツリーの欄に収まるように */
   .shelf-zone { margin: 6px 0 2px; font-size: 14px; font-weight: bold; color: #000; }
   .shelf-zone:first-child { margin-top: 0; }
@@ -77,7 +77,7 @@
   .shelf-here { display: none; flex: 0 0 auto; padding: 0 6px; font-size: 13px; font-weight: bold; background: #fff59d; border: 1px solid #e0c341; border-radius: 3px; }
   .shelf.here > .shelf-head .shelf-here { display: inline-block; }
   .shelf-body { display: none; padding: 2px 0 4px 14px; }
-  /* 開いた棚は、低い画面でも名前の行と中の 150px ほどは残す（上の min-height: 185px）。収まらないときは、ツリー全体がスクロールする */
+  /* 低い画面でも、全部の棚の名前の行と、開いた棚の中の 120px が入るように、ツリーの欄の高さの下限を JS（keepShelfRoom）が決める */
   .shelf.open > .shelf-body { display: block; flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; }
   .menu.filtering #tree.shelves { display: block; }
   .menu.filtering #tree.shelves .shelf-body { display: block; overflow: visible; }
@@ -770,6 +770,7 @@
   var shelfOfName = {};                        // フォルダ名（小文字） → 棚の番号
   var shelfList = [];                          // [{ name, desc, muted, zone }]
   var shelfMode = true;
+  var shelfFirstDone = false;                  // ページを開いてから、棚の並びで1回描いたか
   try { shelfMode = localStorage.getItem(SHELF_MODE_KEY) !== '0'; } catch (e) {}
   function shelfOn() { return !!shelfConf && shelfMode; }
   function setShelfConf(conf) {
@@ -787,9 +788,10 @@
     });
     shelfConf = conf;
   }
-  // 作業フォルダ直下のフォルダの棚の番号。作業フォルダの外と、棚に書いていないものは「棚が決まっていない」
+  // ツリーの一番上の段のフォルダの棚の番号。名前で決める。作業フォルダの外の閲覧範囲は、ツリーに出る名前で書く（2026-12-28）。
+  // 棚に書いていないものは「棚が決まっていない」
   function shelfOfTop(it) {
-    if (!it.children || !inWorkspace(it.path)) return SHELF_NONE;
+    if (!it.children) return SHELF_NONE;
     var k = String(it.name).toLowerCase();
     return (k in shelfOfName) ? shelfOfName[k] : SHELF_NONE;
   }
@@ -845,7 +847,24 @@
     id = String(id);
     treeEl.querySelectorAll(':scope > .shelf').forEach(function (s) { s.classList.toggle('open', s.dataset.shelf === id); });
     if (remember) { try { localStorage.setItem(SHELF_OPEN_KEY, id); } catch (e) {} }
+    keepShelfRoom();
   }
+  // 低い画面でも、全部の棚の名前の行と、開いた棚の中の 120px が見えるように、ツリーの欄の高さの下限を決める（2026-12-28）。
+  // 足りない分は、下のファイルの欄が縮む。境目をドラッグして決めた割合（allViewerFilePaneRatio）は変えない。
+  // 番号順の並びと、絞り込みの間は、下限を外す
+  var SHELF_BODY_MIN = 120;
+  function keepShelfRoom() {
+    if (!treeEl.classList.contains('shelves') || menuEl.classList.contains('filtering')) { treeEl.style.minHeight = ''; return; }
+    var need = 0;
+    Array.prototype.forEach.call(treeEl.children, function (c) {
+      var cs = getComputedStyle(c);
+      if (cs.display === 'none') return;
+      var h = c.classList.contains('open') ? c.querySelector(':scope > .shelf-head').offsetHeight + SHELF_BODY_MIN : c.offsetHeight;
+      need += h + (parseFloat(cs.marginTop) || 0) + (parseFloat(cs.marginBottom) || 0);
+    });
+    treeEl.style.minHeight = Math.ceil(need + 4) + 'px';
+  }
+  window.addEventListener('resize', function () { if (treeData) keepShelfRoom(); });
   // ツリーの行が入っている棚を開く（文書やフォルダをツリーで見せる前に呼ぶ。閉じた棚の中の行は位置が測れないため）
   function openShelfOf(el) {
     var s = el && el.closest ? el.closest('.shelf') : null;
@@ -1954,6 +1973,12 @@
     treeData = data;
     // 棚の割り当てがあれば、一番上の段を棚に分けて出す（2026-12-28）
     treeEl.classList.toggle('shelves', shelfOn());
+    // ページを開いて最初に棚の並びで描くときは、本文で開いている文書の棚を、前に開いていた棚より先に開く（2026-12-28。?open= で開いたとき）
+    if (shelfOn() && !shelfFirstDone) {
+      shelfFirstDone = true;
+      var sid0 = currentWin ? shelfOfPath(currentWin) : '';
+      if (sid0) { try { localStorage.setItem(SHELF_OPEN_KEY, sid0); } catch (e) {} }
+    }
     treeEl.innerHTML = shelfOn() ? renderShelves(data.children || []) : render(data.children || [], 0);
     // 絞り込み中なら、描き直したツリーにも同じ絞り込みをかけ直す
     var q = searchInputEl.value.trim().toLowerCase();
@@ -1976,6 +2001,7 @@
     // 裏の自動更新では、見ていた位置が飛ばないようスクロールを元に戻す
     if (keepScroll && treeEl && !revealedNow) restoreTreeScroll(st);
     markShelfHere();
+    keepShelfRoom();
     // ?open= でフォルダを渡されていたら、ツリーが出来たここで、パス欄の Enter と同じ動きで開いて見せる（1回だけ）
     if (openParamFolder) { var opf = openParamFolder; openParamFolder = ''; urlInput.value = opf; updateClearBtn(); openFromInput(); }
     // ツリーが変わったので、ブックマークの場所があるかを確かめ直して描く
@@ -2693,6 +2719,7 @@
     var q = this.value.trim().toLowerCase();
     var grepBar = document.getElementById('treeGrep');
     menuEl.classList.toggle('filtering', !!q);   // 絞り込みの間は、ツリーにファイルを混ぜて出す（2026-11-28）
+    keepShelfRoom();   // 絞り込みの間は、棚の並びの高さの下限を外す
     if (!q) { restoreTreeDisplay(); grepBar.style.display = 'none'; if (currentWin) revealInTree(currentWin, true); return; }
     var any = filterTreeAll(q);
     // 名前で見つからなくても中身から探せるよう、絞り込み中は常に本文検索ボタンを出す
@@ -3051,6 +3078,7 @@
       if (c2) c2.classList.add('bm-on');
     });
     applyBmOnly();
+    keepShelfRoom();   // 「★だけ」で隠れた棚の分も数え直す
   }
   // ===== 「★だけ」（2026-11-28 本人指示「ブックマークで登録したもの以外を非表示にする機能」） =====
   // 出すのは3つ。登録した場所、登録した場所までの道筋のフォルダ、登録したフォルダの中のすべて。
@@ -3110,6 +3138,7 @@
     bmOnly = !bmOnly;
     try { localStorage.setItem(BM_ONLY_KEY, bmOnly ? '1' : '0'); } catch (e) {}
     applyBmOnly();
+    keepShelfRoom();
     if (currentWin) revealInTree(currentWin, true);
   });
   setBmOnlyBtn();
