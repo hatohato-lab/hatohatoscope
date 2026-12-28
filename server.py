@@ -1005,6 +1005,31 @@ def puml():
         pass
     return Response(svg, mimetype='image/svg+xml', headers={'X-Puml': 'fresh'})
 
+# ---------------------------------------------------------------- 棚（左のツリーの一番上の段の分け方）
+
+SHELF_FILE = os.path.join(BASE_DIR, 'api', 'shelves.json')
+
+
+@app.route('/api/shelves')
+def shelves():
+    """左のツリーの一番上の段を、意味のまとまり（棚）に分けて見せるための割り当てを返す（2026-12-28 追加）。
+
+    置き場は api/shelves.json（使う人ごとのフォルダ名が入るので git 管理外。見本は api/shelves.example.json）。
+    読むだけの窓口で、書き換えはしない。棚の名前と中身を変えるときは、ファイルを直接直す。
+    ファイルが無いときは {"exists": false} を返し、画面はこれまでどおりの名前順の並びで出す。
+    """
+    if not os.path.isfile(SHELF_FILE):
+        return Response(json.dumps({'exists': False}), mimetype='application/json', headers={'Cache-Control': 'no-store'})
+    try:
+        with open(SHELF_FILE, encoding='utf-8') as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return Response('NG: shelves.json is broken', status=500, mimetype='text/plain')
+    if not isinstance(data, dict) or not isinstance(data.get('zones'), list):
+        return Response('NG: shelves.json has no "zones" list', status=500, mimetype='text/plain')
+    data['exists'] = True
+    return Response(json.dumps(data, ensure_ascii=False), mimetype='application/json', headers={'Cache-Control': 'no-store'})
+
 # ---------------------------------------------------------------- ブックマーク
 
 BM_FILE = os.path.join(BASE_DIR, 'api', 'bookmarks.json')

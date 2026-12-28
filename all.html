@@ -52,6 +52,40 @@
   .menu.bm-only .bm-only-note { display: block; }
   /* 下の欄にファイルを出しているフォルダの行 */
   .tree-folder-name.dir-selected { background: #fff59d !important; border-color: #e0c341 !important; }
+  /* ===== 棚の並び（2026-12-28 本人指示「左メニューを見ても、どこに何があるか分からない」） =====
+     作業フォルダ直下のフォルダを、api/shelves.json に書いた意味のまとまり（棚）に分けて出す。本物のフォルダは動かさない。
+     開ける棚は1つだけ。開いた棚の中だけがスクロールし、棚の名前の行はいつも画面に残る（棚は縮み、名前の行は縮まない）。
+     絞り込みの間は、当たった棚を全部開き、ツリー全体をスクロールする */
+  #tree.shelves { display: flex; flex-direction: column; }
+  #tree.shelves > * { flex: 0 0 auto; }
+  #tree.shelves > .shelf.open { flex: 0 1 auto; min-height: 185px; display: flex; flex-direction: column; }
+  /* 棚の名前の行は1行にする（名前、いまここ、中身の1行、フォルダの数）。8つの棚の名前の行が、低い画面でもツリーの欄に収まるように */
+  .shelf-zone { margin: 6px 0 2px; font-size: 14px; font-weight: bold; color: #000; }
+  .shelf-zone:first-child { margin-top: 0; }
+  .shelf { margin-bottom: 3px; }
+  .shelf-head { flex: 0 0 auto; display: flex; align-items: baseline; gap: 6px; cursor: pointer; user-select: none; white-space: nowrap;
+    padding: 2px 8px; background: #9fcdee; border: 1px solid #7fb6df; border-radius: 5px; line-height: 1.45; }
+  .shelf.muted > .shelf-head { background: #e4e4e1; border-color: #c9c9c5; }
+  .shelf.none > .shelf-head { background: #fff; border: 1px dashed #999; }
+  .shelf-head:hover { border-color: #1f6fb2; box-shadow: 0 0 0 1px #1f6fb2; }
+  .shelf-arrow { flex: 0 0 auto; font-size: 11px; }
+  .shelf-arrow::before { content: '▶'; }
+  .shelf.open > .shelf-head .shelf-arrow::before { content: '▼'; }
+  .shelf-name { flex: 0 0 auto; font-size: 17px; font-weight: bold; color: #000; }
+  .shelf-desc { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 14px; color: #000; }
+  .shelf-count { flex: 0 0 auto; font-size: 15px; color: #000; font-variant-numeric: tabular-nums; }
+  .shelf-here { display: none; flex: 0 0 auto; padding: 0 6px; font-size: 13px; font-weight: bold; background: #fff59d; border: 1px solid #e0c341; border-radius: 3px; }
+  .shelf.here > .shelf-head .shelf-here { display: inline-block; }
+  .shelf-body { display: none; padding: 2px 0 4px 14px; }
+  /* 開いた棚は、低い画面でも名前の行と中の 150px ほどは残す（上の min-height: 185px）。収まらないときは、ツリー全体がスクロールする */
+  .shelf.open > .shelf-body { display: block; flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; }
+  .menu.filtering #tree.shelves { display: block; }
+  .menu.filtering #tree.shelves .shelf-body { display: block; overflow: visible; }
+  .menu.bm-only #tree .shelf:not(:has(.bm-keep)) { display: none !important; }
+  #shelfModeBtn { margin-left: 10px; }
+  #shelfModeBtn.on { background: #1a4f8a; color: #fff; border-color: #1a4f8a; }
+  /* 選んだ場所の階層の一番上に出す棚の名前 */
+  .top-shelf { padding: 2px 6px; margin-bottom: 2px; font-size: 14px; font-weight: bold; color: #000; }
   /* ドラッグで左メニュー幅を変える境界バー */
   .dragbar {
     flex: 0 0 6px; cursor: col-resize; background: #ccc;
@@ -432,6 +466,8 @@
         <button class="fold-btn" data-depth="1" title="第1階層だけ残して、それより深い開きを全部畳む">1</button>
         <button class="fold-btn" data-depth="2" title="第2階層まで残して、それより深い開きを畳む">2</button>
         <button class="fold-btn" data-depth="3" title="第3階層まで残して、それより深い開きを畳む">3</button>
+        <!-- 棚の並びと番号順の並びの切り替え（2026-12-28 本人指示。api/shelves.json が無いときは出さない） -->
+        <button id="shelfModeBtn" style="display:none;"></button>
       </div>
       <div class="search-row">
         <input type="text" id="searchInput" placeholder="ファイル名で絞り込み...">
@@ -722,6 +758,153 @@
     return html;
   }
 
+  // ===== 棚の並び（2026-12-28 本人指示「左メニューを見ても、どこに何があるか分からない。フォルダの階層を理解して、ここに入れてと言えるようにしたい」） =====
+  // 作業フォルダ直下のフォルダを、api/shelves.json に書いた棚に分けて出す。棚の割り当てはファイルにだけ書き、ここには書かない
+  // （棚の名前と中身をあとで変えられ、AI も同じファイルを読めるように）。本物のフォルダは動かさず、見せ方だけを変える。
+  // どの棚にも書いていないフォルダ（新しく作ったもの、外の閲覧範囲）は、隠さずに一番下の「棚が決まっていない」に出す。
+  // 並びは「棚の並び」と「番号順の並び」を上の段のボタンで切り替え、選んだ並びと開いている棚は覚えておく（ブラウザの中だけ）
+  var SHELF_MODE_KEY = 'allViewerShelfMode';   // '0' のとき番号順。それ以外は棚の並び
+  var SHELF_OPEN_KEY = 'allViewerShelfOpen';   // 開いている棚の番号（'' は全部閉じている）
+  var SHELF_NONE = 'none';                     // 「棚が決まっていない」の番号
+  var shelfConf = null;                        // api/shelves の中身（無いときは null）
+  var shelfOfName = {};                        // フォルダ名（小文字） → 棚の番号
+  var shelfList = [];                          // [{ name, desc, muted, zone }]
+  var shelfMode = true;
+  try { shelfMode = localStorage.getItem(SHELF_MODE_KEY) !== '0'; } catch (e) {}
+  function shelfOn() { return !!shelfConf && shelfMode; }
+  function setShelfConf(conf) {
+    shelfConf = null; shelfOfName = {}; shelfList = [];
+    if (!conf || !conf.exists || !Array.isArray(conf.zones)) return;
+    conf.zones.forEach(function (z, zi) {
+      (Array.isArray(z.shelves) ? z.shelves : []).forEach(function (s) {
+        var i = shelfList.length;
+        shelfList.push({ name: String(s.name || ''), desc: String(s.desc || ''), muted: !!z.muted, zone: zi });
+        (Array.isArray(s.folders) ? s.folders : []).forEach(function (f) {
+          var k = String(f).toLowerCase();
+          if (!(k in shelfOfName)) shelfOfName[k] = i;   // 2つの棚に書いたときは、先に書いた棚に入れる
+        });
+      });
+    });
+    shelfConf = conf;
+  }
+  // 作業フォルダ直下のフォルダの棚の番号。作業フォルダの外と、棚に書いていないものは「棚が決まっていない」
+  function shelfOfTop(it) {
+    if (!it.children || !inWorkspace(it.path)) return SHELF_NONE;
+    var k = String(it.name).toLowerCase();
+    return (k in shelfOfName) ? shelfOfName[k] : SHELF_NONE;
+  }
+  // パスの入っている棚の番号。作業フォルダ直下のフォルダを見つけて決める。どの棚の中でもなければ ''
+  function shelfOfPath(p) {
+    if (!treeData || !p) return '';
+    var lp = String(p).replace(/\//g, '\\').toLowerCase();
+    var top = (treeData.children || []).filter(function (it) {
+      var k = String(it.path).toLowerCase();
+      return it.children && (lp === k || lp.indexOf(k + '\\') === 0);
+    })[0];
+    return top ? String(shelfOfTop(top)) : '';
+  }
+  function shelfLabel(id) {
+    if (id === SHELF_NONE) return '棚が決まっていない';
+    var s = shelfList[+id];
+    return s ? s.name : '';
+  }
+  function storedShelfOpen() {
+    try { var v = localStorage.getItem(SHELF_OPEN_KEY); return v === null ? '0' : v; } catch (e) { return '0'; }
+  }
+  // 棚の並びの HTML。作業フォルダ直下のファイルは、棚の下にそのまま置く（ふだんは下のファイルの欄に出るので、ツリーには見えない）
+  function renderShelves(items) {
+    var groups = {}, files = [];
+    shelfList.forEach(function (s, i) { groups[i] = []; });
+    groups[SHELF_NONE] = [];
+    items.forEach(function (it) {
+      if (!it.children) { files.push(it); return; }
+      groups[shelfOfTop(it)].push(it);
+    });
+    var open = storedShelfOpen(), html = '';
+    function shelfHtml(id, s) {
+      var list = groups[id];
+      return '<div class="shelf' + (s.muted ? ' muted' : '') + (id === SHELF_NONE ? ' none' : '') + (String(id) === open ? ' open' : '')
+        + '" data-shelf="' + id + '">'
+        + '<div class="shelf-head" title="押すと、この棚を開く / 閉じる（開ける棚は1つだけ）">'
+        + '<span class="shelf-arrow"></span><span class="shelf-name">' + esc(s.name) + '</span><span class="shelf-here">いまここ</span>'
+        + '<span class="shelf-desc" title="' + esc(s.desc) + '">' + esc(s.desc) + '</span>'
+        + '<span class="shelf-count" title="棚の中のフォルダの数">' + list.length + '</span>'
+        + '</div><div class="shelf-body">' + render(list, 0) + '</div></div>';
+    }
+    (shelfConf.zones || []).forEach(function (z, zi) {
+      var n = 0;
+      shelfList.forEach(function (s, i) { if (s.zone === zi) n += groups[i].length; });
+      html += '<div class="shelf-zone">' + esc(String(z.name || '')) + '（' + n + '個）</div>';
+      shelfList.forEach(function (s, i) { if (s.zone === zi) html += shelfHtml(i, s); });
+    });
+    if (groups[SHELF_NONE].length) html += shelfHtml(SHELF_NONE, { name: '棚が決まっていない', desc: 'api/shelves.json のどの棚にも書いていないフォルダ', muted: true });
+    return html + render(files, 0);
+  }
+  // 棚を1つだけ開く。同じ棚をもう一度押したら閉じる。remember が真なら、開いた棚を覚える
+  function openShelf(id, remember) {
+    id = String(id);
+    treeEl.querySelectorAll(':scope > .shelf').forEach(function (s) { s.classList.toggle('open', s.dataset.shelf === id); });
+    if (remember) { try { localStorage.setItem(SHELF_OPEN_KEY, id); } catch (e) {} }
+  }
+  // ツリーの行が入っている棚を開く（文書やフォルダをツリーで見せる前に呼ぶ。閉じた棚の中の行は位置が測れないため）
+  function openShelfOf(el) {
+    var s = el && el.closest ? el.closest('.shelf') : null;
+    if (s && !s.classList.contains('open')) openShelf(s.dataset.shelf, true);
+  }
+  // 本文で開いているファイルの棚に「いまここ」を付ける
+  function markShelfHere() {
+    if (!treeEl.classList.contains('shelves')) return;
+    var id = currentWin ? shelfOfPath(currentWin) : '';
+    treeEl.querySelectorAll(':scope > .shelf').forEach(function (s) { s.classList.toggle('here', !!id && s.dataset.shelf === id); });
+  }
+  // ツリーの中で、その行をスクロールしている箱（棚の並びでは開いた棚の中、番号順ではツリー全体）
+  function treeScroller(el) {
+    var b = el && el.closest ? el.closest('.shelf.open > .shelf-body') : null;
+    return (b && !menuEl.classList.contains('filtering')) ? b : treeEl;
+  }
+  function treeScrollState() {
+    var b = treeEl.querySelector(':scope > .shelf.open > .shelf-body');
+    return { t: treeEl.scrollTop, b: b ? b.scrollTop : 0 };
+  }
+  function restoreTreeScroll(st) {
+    if (!st) return;
+    treeEl.scrollTop = st.t;
+    var b = treeEl.querySelector(':scope > .shelf.open > .shelf-body');
+    if (b) b.scrollTop = st.b;
+  }
+  // 絞り込み（filterTree）を、棚の並びでは棚ごとにかける。当たりの無い棚は隠す
+  function filterTreeAll(q) {
+    if (!treeEl.classList.contains('shelves')) return filterTree(treeEl, q);
+    var any = false;
+    treeEl.querySelectorAll(':scope > .shelf').forEach(function (s) {
+      var hit = filterTree(s.querySelector(':scope > .shelf-body'), q);
+      s.style.display = hit ? '' : 'none';
+      if (hit) any = true;
+    });
+    if (filterTree(treeEl, q)) any = true;   // 棚の外に置いた、作業フォルダ直下のファイル
+    return any;
+  }
+  var shelfModeBtn = document.getElementById('shelfModeBtn');
+  function updateShelfModeBtn() {
+    if (!shelfModeBtn) return;
+    shelfModeBtn.style.display = shelfConf ? '' : 'none';
+    shelfModeBtn.classList.toggle('on', shelfOn());
+    shelfModeBtn.textContent = shelfOn() ? '番号順に戻す' : '棚の並びにする';
+    shelfModeBtn.title = shelfOn() ? '一番上の段を、フォルダの名前の順（番号順）の並びに戻す' : '一番上の段を、意味のまとまり（棚）に分けて出す';
+  }
+  if (shelfModeBtn) shelfModeBtn.addEventListener('click', function () {
+    shelfMode = !shelfOn();
+    try { localStorage.setItem(SHELF_MODE_KEY, shelfMode ? '1' : '0'); } catch (e) {}
+    updateShelfModeBtn();
+    if (treeData) { renderTree(treeData); if (currentWin) revealInTree(currentWin); }
+  });
+  // 棚の割り当てを読む。読めたら、ツリーを棚の並びで描き直す（無いとき、読めないときは番号順のまま）
+  fetch('api/shelves?t=' + Date.now()).then(function (r) { return r.ok ? r.json() : null; }).then(function (conf) {
+    setShelfConf(conf);
+    updateShelfModeBtn();
+    if (shelfConf && treeData) { renderTree(treeData, true); if (currentWin) revealInTree(currentWin); }
+  }).catch(function () {});
+
   // 巨大ツリーでも固まらないよう、各ノードに個別付与せず treeEl 1つに委譲する。
   // （従来は数万ノードに addEventListener していたため、ここで固まっていた。）
   // 行頭の c（パスコピー）を押したときの動き。ツリーとブックマーク欄で共通にする（2026-09-27）
@@ -753,6 +936,13 @@
   });
   treeEl.addEventListener('mouseleave', function () { guideHoverRow = null; updateTreeGuide(); });
   function onTreeClick(e) {
+    // 棚の名前の行：その棚だけを開く。開いている棚をもう一度押すと閉じる（2026-12-28）
+    var sh = e.target.closest('.shelf-head');
+    if (sh) {
+      var shelf = sh.parentElement;
+      openShelf(shelf.classList.contains('open') ? '' : shelf.dataset.shelf, true);
+      return;
+    }
     // 差分ボタン（±）：そのファイル／フォルダだけの差分を表示
     var d = e.target.closest('.tree-d-btn');
     if (d) { e.stopPropagation(); showDiff(d.dataset.path); return; }
@@ -1741,7 +1931,7 @@
 
   function renderTree(data, keepScroll) {
     var menu = menuEl;
-    var st = treeEl ? treeEl.scrollTop : 0;   // スクロールはツリー自身が持つ
+    var st = treeScrollState();   // スクロールはツリー自身が持つ（棚の並びでは、開いた棚の中も）
     var prevRoot = treeRootPath;
     if (data.path) treeRootPath = data.path;
     // ツリーより先に開いたファイル（?open= や、ページを開いた直後）は、作業フォルダが分からないまま
@@ -1762,10 +1952,12 @@
       if (n > topCountMax) topCountMax = n;
     });
     treeData = data;
-    treeEl.innerHTML = render(data.children || [], 0);
+    // 棚の割り当てがあれば、一番上の段を棚に分けて出す（2026-12-28）
+    treeEl.classList.toggle('shelves', shelfOn());
+    treeEl.innerHTML = shelfOn() ? renderShelves(data.children || []) : render(data.children || [], 0);
     // 絞り込み中なら、描き直したツリーにも同じ絞り込みをかけ直す
     var q = searchInputEl.value.trim().toLowerCase();
-    if (q) filterTree(treeEl, q);
+    if (q) filterTreeAll(q);
     refreshTopTree();   // 選んだ場所の階層も、新しい中身で道筋を描き直す
     // ツリーが出来た後に、今開いているファイルを選択状態にし直す。
     // （?open= やパス入力は、ツリー読込より先に走ることがあり、その時点では項目が無くて空振りするため）
@@ -1782,7 +1974,8 @@
     if (filesDir) showFiles(filesDir);   // 下のファイルの欄も、新しい中身で描き直す（見ていた位置は保つ）
     else if (currentWin) syncFilePane(currentWin);
     // 裏の自動更新では、見ていた位置が飛ばないようスクロールを元に戻す
-    if (keepScroll && treeEl && !revealedNow) treeEl.scrollTop = st;
+    if (keepScroll && treeEl && !revealedNow) restoreTreeScroll(st);
+    markShelfHere();
     // ?open= でフォルダを渡されていたら、ツリーが出来たここで、パス欄の Enter と同じ動きで開いて見せる（1回だけ）
     if (openParamFolder) { var opf = openParamFolder; openParamFolder = ''; urlInput.value = opf; updateClearBtn(); openFromInput(); }
     // ツリーが変わったので、ブックマークの場所があるかを確かめ直して描く
@@ -1951,9 +2144,9 @@
     if (editor.style.display !== 'none'
         && !confirm('編集中です。保存していない変更は失われます。再表示しますか？')) return;
     var menu = menuEl;
-    var st = treeEl ? treeEl.scrollTop : 0;   // ツリーの見ていた位置を保つ
+    var st = treeScrollState();   // ツリーの見ていた位置を保つ
     openFile(currentWin);
-    if (treeEl) treeEl.scrollTop = st;
+    restoreTreeScroll(st);
     msg.textContent = '';
     btn.classList.add('done');            // 押したことが分かるように一瞬だけ色を変える
     setTimeout(function () { btn.classList.remove('done'); }, 600);
@@ -2009,10 +2202,10 @@
       iframe.addEventListener('load', restore);
       setTimeout(function () { iframe.removeEventListener('load', restore); }, 5000);   // 枠を使わない表示のときに残さない
     }
-    var st = treeEl ? treeEl.scrollTop : 0;
+    var st = treeScrollState();
     bmMapHold = true;    // ブックマークの地図を見ている間の自動の読み直しでは、地図を閉じない（本文は地図の下で読み直す）
     try { openFile(p); } finally { bmMapHold = false; }
-    if (treeEl) treeEl.scrollTop = st;
+    restoreTreeScroll(st);
     flashMsg('ファイルが書き換わったので読み直しました');
   }
   setInterval(checkOpenFileChanged, AUTO_RELOAD_MS);
@@ -2052,7 +2245,9 @@
   function scrollTreeItemToTop(el) {
     if (!el || !treeEl) return;
     // ツリーが自分でスクロールするようになったので、ツリーの上端を基準にするだけでよい（2026-09-27）
-    treeEl.scrollTop += el.getBoundingClientRect().top - treeEl.getBoundingClientRect().top - 4;
+    // 棚の並びでは、開いた棚の中だけがスクロールするので、その棚の中の上端にそろえる（2026-12-28）
+    var box = treeScroller(el);
+    box.scrollTop += el.getBoundingClientRect().top - box.getBoundingClientRect().top - 4;
   }
 
   // ファイルを出したうえで、そのファイルが入っているフォルダの行をツリーの上の端にそろえる
@@ -2065,8 +2260,9 @@
     var row = box && box.previousElementSibling;
     if (!row || !row.classList.contains('tree-folder-name')) return true;   // 作業フォルダの直下のファイルはそのまま
     scrollTreeItemToTop(row);
-    var over = link.getBoundingClientRect().bottom - treeEl.getBoundingClientRect().bottom + 4;
-    if (over > 0) treeEl.scrollTop += over;
+    var sbox = treeScroller(link);
+    var over = link.getBoundingClientRect().bottom - sbox.getBoundingClientRect().bottom + 4;
+    if (over > 0) sbox.scrollTop += over;
     updateTreeGuide();
     return true;
   }
@@ -2083,6 +2279,8 @@
       if ((link.dataset.win || '').replace(/\//g, '\\').toLowerCase() !== norm) continue;
       treeEl.querySelectorAll('a.viewlink.active').forEach(function (x) { x.classList.remove('active'); });
       link.classList.add('active');
+      if (!quiet) openShelfOf(link);   // 棚の並びでは、そのファイルの棚を開く（裏の描き直しでは、開いている棚を替えない）
+      markShelfHere();
       var p = link.parentElement;
       while (p && p !== treeEl) {
         if (p.classList.contains('tree-folder-content')) {
@@ -2127,6 +2325,7 @@
     for (var i = 0; i < names.length; i++) {
       var f = names[i];
       if ((f.dataset.path || '').replace(/\//g, '\\').toLowerCase() !== norm) continue;
+      openShelfOf(f);   // 棚の並びでは、そのフォルダの棚を開く（2026-12-28）
       // フォルダ自身を開く
       f.dataset.open = 'true';
       if (f.nextElementSibling) f.nextElementSibling.style.display = 'block';
@@ -2457,7 +2656,7 @@
     return any;
   }
   function restoreTreeDisplay() {
-    treeEl.querySelectorAll('.tree-file, .tree-folder').forEach(function (el) { el.style.display = ''; });
+    treeEl.querySelectorAll('.tree-file, .tree-folder, .shelf').forEach(function (el) { el.style.display = ''; });
     var open = getOpen();
     treeEl.querySelectorAll('.tree-folder-name').forEach(function (f) {
       var isOpen = open.indexOf(f.dataset.path) >= 0;
@@ -2495,7 +2694,7 @@
     var grepBar = document.getElementById('treeGrep');
     menuEl.classList.toggle('filtering', !!q);   // 絞り込みの間は、ツリーにファイルを混ぜて出す（2026-11-28）
     if (!q) { restoreTreeDisplay(); grepBar.style.display = 'none'; if (currentWin) revealInTree(currentWin, true); return; }
-    var any = filterTree(treeEl, q);
+    var any = filterTreeAll(q);
     // 名前で見つからなくても中身から探せるよう、絞り込み中は常に本文検索ボタンを出す
     var raw = this.value.trim();
     grepBar.textContent = '🔎 本文を検索「' + raw + '」' + (any ? '' : '（名前の一致なし）');
@@ -3502,6 +3701,9 @@
     var anc = topAncestors(topTarget);
     if (topUp !== Infinity) anc = anc.slice(Math.max(0, anc.length - topUp));
     var html = '', close = '';
+    // 棚の並びでは、道筋の一番上に棚の名前を出す（2026-12-28）
+    var sid = shelfOn() ? shelfOfPath(topTarget) : '';
+    if (sid) html += '<div class="top-shelf">棚「' + esc(shelfLabel(sid)) + '」</div>';
     anc.forEach(function (a) {
       html += '<div class="tree-folder">' + folderRowHtml(topNodeOf(a, true), true)
         + '<div class="tree-folder-content" style="display:block;">';

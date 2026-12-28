@@ -16,6 +16,9 @@ api/roots.json
 api/bookmarks.json
 api/bookmarks.json.tmp
 
+# 使う人ごとの棚の割り当て（個人のフォルダ名を含む。server.py の api/shelves が読む。見本は api/shelves.example.json）
+api/shelves.json
+
 # 使う人ごとのAI運用設定（各自のものを置く）
 CLAUDE.md
 
