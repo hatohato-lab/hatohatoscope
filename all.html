@@ -1635,14 +1635,41 @@
     return out.join('\\');
   }
 
+  // 本文のリンクの行き先を開く（2026-12-31 本人承認。前はフォルダへのリンクを押すと、本文に「not a file」と出ていた）。
+  // ファイルは本文に出す。フォルダは、「■」の作業リストがあればそれを本文に出し、
+  // 無ければ本文とパス欄を変えずに、左の列でそのフォルダを選び、中のファイルを真ん中の列に出す
+  function openLinkPath(p) {
+    function openDoc(f) { if (openFile(f) !== false) revealInTree(f); }
+    function showFolder() {
+      var node = dirNodeOf(p);
+      if (!node) return false;
+      var top = (node.children || []).filter(function (c) {
+        return !c.children && /^(■|チェックリスト_).*\.html$/i.test(c.name || '');
+      })[0];
+      if (top && !samePath(top.path, currentWin)) { openDoc(top.path); return true; }   // いま開いている「■」なら、読み直さずに左の列で選ぶ
+      if (menuEl.classList.contains('collapsed')) document.getElementById('toggleMenuBtn').click();
+      if (!revealFolderInTree(String(node.path || p))) return false;
+      flashMsg('左の列で、フォルダを選びました: ' + baseName(String(node.path || p)));
+      return true;
+    }
+    if (showFolder()) return;
+    fetch('api/stat?p=' + encodeURIComponent(p) + '&t=' + Date.now()).then(function (r) {
+      if (r.ok) { openDoc(p); return; }
+      // ファイルでなければ、フォルダかを確かめる。ツリーにまだ無いフォルダは、読み直してから選ぶ
+      return fetch(toUrl(p) + '&t=' + Date.now()).then(function (r2) { return r2.ok ? '' : r2.text(); }).then(function (t) {
+        if (t.indexOf('not a file') < 0) { openDoc(p); return; }   // 見つからないファイルなどは、前と同じく本文に知らせを出す
+        refreshTree(function () { if (!showFolder()) flashMsg('開けません: フォルダが左の列に見つかりません（除外対象の可能性）', '#c00'); });
+      });
+    }).catch(function () { openDoc(p); });
+  }
+
   // Markdown表示（srcdoc）内のファイルリンクは、メッセージで受け取ってビューアで開く
   window.addEventListener('message', function (ev) {
     var d = ev.data;
     if (!d || d.t !== 'hhscopeOpen' || !d.href) return;
     var p = resolveRelPath(d.dir || dirName(currentWin), d.href);
     if (!p) return;
-    openFile(p);
-    revealInTree(p);
+    openLinkPath(p);
   });
   // マインドマップの編集画面（本文の枠の中のページ）からの「この場所を開いて」の合図（2026-11-15 追加）。
   // 場所は、絶対パスをそのまま受け取る（# や % の入った名前も、そのまま開けるように）。ファイルは本文に開き、フォルダはツリーで開いて見せる。
@@ -1678,7 +1705,7 @@
       if (h.indexOf('//') === 0) { window.open('https:' + h, '_blank', 'noopener'); return; }
       if (/^[a-z][a-z0-9+.-]*:/i.test(h)) { window.open(a.href, '_blank', 'noopener'); return; }
       var p = resolveRelPath(dirName(currentWin), h);   // 基点は押した時点のファイル（「戻る」で文書が替わっても合う）
-      if (p && openFile(p) !== false) revealInTree(p);
+      if (p) openLinkPath(p);
     });
   });
 
