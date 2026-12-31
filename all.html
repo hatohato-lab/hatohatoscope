@@ -1797,6 +1797,7 @@
     });
   }
 
+  var treeShownOnce = false;   // ページを開いてから、ツリーを1回でも描いたか
   function renderTree(data, keepScroll) {
     var menu = menuEl;
     var st = treeEl ? treeEl.scrollTop : 0;   // スクロールはツリー自身が持つ
@@ -1836,7 +1837,13 @@
       // 依頼後に始まったスキャンでも見つからなければ諦める（除外対象など）
       if (revealedNow || renderScanSeq >= pendingSeq) pendingRevealPath = '';
     }
-    if (!revealedNow && currentWin) revealInTree(currentWin, true);   // 選んだ印を付け直すだけなので、上のツリーは動かさない
+    if (!revealedNow && currentWin) {
+      // ページを開いて最初に描くとき（?open= や、前に開いていたファイル）は、そのファイルのフォルダの行を上の端にそろえる（2026-12-31 本人指示。
+      // 前は印を付けるだけで、左の列は一番上のまま動かなかった）。2回目からは、選んだ印を付け直すだけで、ツリーは動かさない
+      if (!treeShownOnce) revealedNow = revealInTreeFolderTop(currentWin);
+      else revealInTree(currentWin, true);
+    }
+    treeShownOnce = true;
     if (filesDir) showFiles(filesDir);   // 下のファイルの欄も、新しい中身で描き直す（見ていた位置は保つ）
     else if (currentWin) syncFilePane(currentWin);
     kbRepaint();
