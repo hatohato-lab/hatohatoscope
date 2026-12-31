@@ -910,7 +910,8 @@
       fileListEl.querySelectorAll('a.viewlink.active').forEach(function (x) { x.classList.remove('active'); });
       link.classList.add('active');
       openFile(link.dataset.win);
-      revealInTree(link.dataset.win, true);   // ツリーの隠れた行にも、選んだ印を付ける
+      // ツリーの隠れた行にも、選んだ印を付ける。左の列のフォルダの行が見えていなければ、見える所まで送る（2026-12-31）
+      if (revealInTree(link.dataset.win, true)) revealFolderRowIfHidden();
       syncTopTree(link.dataset.win, { force: true });
     });
     fileListEl.addEventListener('contextmenu', function (e) { onTreeContextMenu(e); });
@@ -2111,6 +2112,20 @@
     if (!el || !treeEl) return;
     // ツリーが自分でスクロールするようになったので、ツリーの上端を基準にするだけでよい（2026-09-27）
     treeEl.scrollTop += el.getBoundingClientRect().top - treeEl.getBoundingClientRect().top - 4;
+  }
+
+  // 真ん中の列でファイルを押したとき、左の列で選んだフォルダの行が見えていなければ、ツリーの上の端まで送る。
+  // 見えていれば動かさない（2026-12-31 本人指示「左のフォルダーの列も、そのファイルのフォルダーに追従させて」）
+  function revealFolderRowIfHidden() {
+    if (!filesSplitOn()) return;   // 絞り込み中は、revealInTree がファイルの行まで送っている
+    var link = treeEl.querySelector('a.viewlink.active');
+    var box = link && link.closest('.tree-folder-content');
+    var row = box && box.previousElementSibling;
+    if (!row || !row.classList.contains('tree-folder-name')) return;
+    var rr = row.getBoundingClientRect(), tr = treeEl.getBoundingClientRect();
+    if (rr.height > 0 && rr.top >= tr.top && rr.bottom <= tr.bottom) return;
+    scrollTreeItemToTop(row);
+    updateTreeGuide();
   }
 
   // ファイルを出したうえで、そのファイルが入っているフォルダの行をツリーの上の端にそろえる
@@ -4184,7 +4199,8 @@
   });
   grepListEl.addEventListener('click', function (e) {
     var item = e.target.closest('.grep-item');
-    if (item && item.dataset.path) openFile(item.dataset.path);
+    // 本文の中のリンクと同じく、左の列もそのファイルのフォルダに合わせる（2026-12-31）
+    if (item && item.dataset.path && openFile(item.dataset.path) !== false) revealInTree(item.dataset.path);
   });
 
   // ===== 編集機能 =====
