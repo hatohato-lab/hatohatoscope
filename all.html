@@ -431,8 +431,15 @@
   #tree .tree-c-copy, #tree .tree-kids, #tree .tree-count-bar, #tree .tree-count { display: none !important; }
   #tree .tree-folder-name { background: transparent; border: 1px solid transparent; box-shadow: none; border-radius: 0;
     margin: 0; padding: 2px 6px; font-weight: normal; line-height: 1.45; }
-  #tree .tree-folder-name::before { content: '▸ 📁'; flex: 0 0 auto; margin-right: 6px; color: #000; white-space: pre; }
-  #tree .tree-folder-name[data-open="true"]::before { content: '▾ 📂'; }
+  /* 開閉の三角は、押せる部品（.tree-twisty）にする。名前を押しても開閉しない（2027-01-01 本人承認） */
+  #tree .tree-twisty { flex: 0 0 auto; display: inline-block; width: 1.3em; margin: 0 2px 0 -4px; text-align: center;
+    color: #000; cursor: pointer; border-radius: 2px; }
+  #tree .tree-twisty::before { content: '▸'; }
+  #tree .tree-folder-name[data-open="true"] > .tree-twisty::before { content: '▾'; }
+  #tree .tree-twisty:hover { background: #b9d7f3; }
+  #tree .tree-ficon { flex: 0 0 auto; margin-right: 6px; }
+  #tree .tree-ficon::before { content: '📁'; }
+  #tree .tree-folder-name[data-open="true"] > .tree-ficon::before { content: '📂'; }
   #tree .tree-folder-name:hover { background: #e5f1fb; border-color: transparent !important; box-shadow: none; }
   #tree .tree-folder-name.dir-selected { background: #cce8ff !important; border-color: #99d1ff !important; }
   #tree .tree-folder-label { font-size: 16px; }
@@ -734,6 +741,7 @@
     var has = n !== undefined;
     return '<span class="tree-folder-name' + (has ? ' has-count' : '') + '" data-path="' + esc(it.path) + '" data-open="' + isOpen + '">'
       // 中のファイルの多さの棒（2026-11-01）は、2026-11-29 本人指示「ごちゃごちゃして見づらい」で出すのをやめた
+      + '<span class="tree-twisty" title="開く／閉じる"></span><span class="tree-ficon"></span>'
       + '<span class="tree-c-copy" data-path="' + esc(it.path) + '" title="パスをコピー">c</span>'
       + '<span class="tree-folder-label">' + esc(it.name) + '</span>'
       + kidsCountHtml(it)
@@ -819,20 +827,28 @@
       syncTopTree(link.dataset.win, { force: true });   // 同じファイルをもう一度押したときも、選んだ場所の階層を描き直す
       return;
     }
-    // フォルダ開閉
+    // フォルダ（2027-01-01 本人承認。エクスプローラーと同じく、三角を押すと開閉し、名前を押すと選ぶだけにする）
     var f = e.target.closest('.tree-folder-name');
     if (f) {
-      var isOpen = f.dataset.open === 'true';
-      f.dataset.open = isOpen ? 'false' : 'true';
-      var c = f.nextElementSibling;
-      if (c) c.style.display = isOpen ? 'none' : 'block';
-      if (isOpen) rmOpen(f.dataset.path); else addOpen(f.dataset.path);
-      // 選んだ場所の階層も、押したフォルダの道筋に切り替える（2026-11-29 本人指示「フォルダを押しても階層が切り替わらない」。
-      // 2026-11-03 の「階層はいつも本文で開いているファイルの道筋にする」を、この指示で改めた）
-      syncTopTree(f.dataset.path, { dir: true, force: true });
-      showFiles(f.dataset.path);   // 押したフォルダの中のファイルを、下の欄に出す（2026-11-28）
+      if (e.target.closest('.tree-twisty')) toggleFolderRow(f);
+      else selectFolderRow(f);
       return;
     }
+  }
+  // フォルダの行を開閉し、開いたフォルダを覚える
+  function toggleFolderRow(f) {
+    var isOpen = f.dataset.open === 'true';
+    f.dataset.open = isOpen ? 'false' : 'true';
+    var c = f.nextElementSibling;
+    if (c) c.style.display = isOpen ? 'none' : 'block';
+    if (isOpen) rmOpen(f.dataset.path); else addOpen(f.dataset.path);
+  }
+  // フォルダの行を選び、中のファイルを下の欄に出す
+  function selectFolderRow(f) {
+    // 選んだ場所の階層も、押したフォルダの道筋に切り替える（2026-11-29 本人指示「フォルダを押しても階層が切り替わらない」。
+    // 2026-11-03 の「階層はいつも本文で開いているファイルの道筋にする」を、この指示で改めた）
+    syncTopTree(f.dataset.path, { dir: true, force: true });
+    showFiles(f.dataset.path);   // 押したフォルダの中のファイルを、下の欄に出す（2026-11-28）
   }
   treeEl.addEventListener('click', onTreeClick);  // 1回だけ登録（reloadでも重複しない）
 
@@ -1649,6 +1665,13 @@
       if (top && !samePath(top.path, currentWin)) { openDoc(top.path); return true; }   // いま開いている「■」なら、読み直さずに左の列で選ぶ
       if (menuEl.classList.contains('collapsed')) document.getElementById('toggleMenuBtn').click();
       if (!revealFolderInTree(String(node.path || p))) return false;
+      // 名前の絞り込みで、そのフォルダの行が隠れているときは、絞り込みを解いてから選び直す（2027-01-01）
+      var row = treeEl.querySelector('.tree-folder-name.dir-selected');
+      if (menuEl.classList.contains('filtering') && (!row || !row.getClientRects().length)) {
+        searchInputEl.value = '';
+        searchInputEl.dispatchEvent(new (searchInputEl.ownerDocument.defaultView.Event)('input'));
+        revealFolderInTree(String(node.path || p));
+      }
       flashMsg('左の列で、フォルダを選びました: ' + baseName(String(node.path || p)));
       return true;
     }
@@ -4572,6 +4595,8 @@
   function kbTyping(t) {
     return !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
   }
+  // キーでのフォルダの開閉は、前と同じく、開閉して、そのフォルダを選ぶ
+  function kbToggleDir(f) { toggleFolderRow(f); selectFolderRow(f); }
   function kbKey(e) {
     if (e.isComposing || e.keyCode === 229) return;
     if (e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey) {
@@ -4605,14 +4630,15 @@
     else if (key === 'End') kbSet(rows[rows.length - 1]);
     else if (!cur) kbSet(rows[0]);
     else if (key === 'Enter') {
-      if (isDir) cur.click();
+      // フォルダは、開閉して選ぶ（名前を押しても開閉しなくなったので、クリックに頼らず直接呼ぶ。2027-01-01）
+      if (isDir) kbToggleDir(cur);
       else { var a = cur.querySelector('a.viewlink'); if (a) a.click(); }
       kbRepaint();
     } else if (key === 'ArrowRight' && isDir) {
-      if (cur.dataset.open !== 'true') cur.click();
+      if (cur.dataset.open !== 'true') kbToggleDir(cur);
       else if (rows[i + 1] && rows[i + 1].closest('.tree-folder-content') === cur.nextElementSibling) kbSet(rows[i + 1]);
     } else if (key === 'ArrowLeft' && kbCol === 1) {
-      if (isDir && cur.dataset.open === 'true') cur.click();
+      if (isDir && cur.dataset.open === 'true') kbToggleDir(cur);
       else {
         var box = cur.closest('.tree-folder-content'), up = box && box.previousElementSibling;
         if (up && up.classList.contains('tree-folder-name')) kbSet(up);
